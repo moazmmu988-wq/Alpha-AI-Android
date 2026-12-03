@@ -49,6 +49,10 @@ class ChatActivity : AppCompatActivity() {
     // ---- voice: hands-free, wake word, pulse ----
     /** Keeps listening after every reply instead of one tap per question. */
     private var handsFree = false
+
+    /** Silent turns in a row while listening, and when speech was last heard. */
+    private var silentTurns = 0
+    private var lastSpeechAt = 0L
     /** This pass is a passive wake-word pass, not a real question. */
     private var wakeMode = false
     private var wakeRestartAt = 0L
@@ -683,6 +687,8 @@ class ChatActivity : AppCompatActivity() {
                         return
                     }
                     if (text.isNotBlank()) {
+                        silentTurns = 0
+                        lastSpeechAt = System.currentTimeMillis()
                         lastVoiceTranscript = text
                         lastLang = VoiceSession.languageFor(text, prefs.voiceLanguage)
                     }
@@ -700,7 +706,10 @@ class ChatActivity : AppCompatActivity() {
                     stopListeningUi()
                     binding.messageInput.setText("")
                     if (text.isNotEmpty()) {
-                        handleUserText(text, isRetry = false, fromVoice = true)
+                        // A spoken "yes" only exists while the send card is open.
+                        if (!handleSpokenConfirmation(text)) {
+                            handleUserText(text, isRetry = false, fromVoice = true)
+                        }
                     }
                 }
 
@@ -714,9 +723,25 @@ class ChatActivity : AppCompatActivity() {
                         restartWakeListening()
                         return
                     }
-                    if (continuousDictation && listening && silent) {
-                        // Silence does not end continuous dictation
-                        binding.messageInput.postDelayed({ startListening() }, 400)
+                    if (silent && (continuousDictation || handsFree)) {
+                        // A silent turn stays silent: nothing is written into the
+                        // chat. The retry backs off instead of spinning at full
+                        // rate, and a long idle stretch ends the mode with one
+                        // short line rather than listening to an empty room.
+                        silentTurns++
+                        val idleMs = System.currentTimeMillis() - lastSpeechAt
+                        if (silentTurns > 14 || (lastSpeechAt > 0L && idleMs > 120_000L)) {
+                            stopListeningUi()
+                            handsFree = false
+                            continuousDictation = false
+                            toast(
+                                if (isArabicUi()) "قفلت الاستماع عشان مفيش كلام. دوس الميك لما تحتاجني."
+                                else "I stopped listening because it was quiet. Tap the mic when you need me."
+                            )
+                        } else {
+                            val wait = minOf(400L * (1L shl minOf(silentTurns, 4)), 8_000L)
+                            binding.micButton.postDelayed({ if (!listening) startListening() }, wait)
+                        }
                         return
                     }
                     stopListeningUi()
@@ -1217,14 +1242,46 @@ class ChatActivity : AppCompatActivity() {
             append("\"").append(draft.text).append("\"")
         }
         binding.sendGateBar.visibility = android.view.View.VISIBLE
+        SendGate.markShown()
+    }
+
+    /**
+     * A spoken "أبعتها" while the card is open.
+     *
+     * Only a closed set of clear confirmations counts, only inside twenty
+     * seconds of the card appearing, and only once: the same single-use flag
+     * the button uses. "ماشي" and "خلاص" are not a yes - they get one more
+     * question instead, because a send cannot be taken back.
+     */
+    private fun handleSpokenConfirmation(text: String): Boolean {
+        if (SendGate.pending() == null) return false
+        if (!SendGate.isOpen(20_000L)) return false
+        val said = text.trim().trimEnd('؟', '!', '.', '،')
+        val confirms = listOf(
+            "أبعتها", "ابعتها", "ابعت", "ابعتيه", "أيوه ابعت", "ايوه ابعت", "تمام ابعت"
+        )
+        if (confirms.any { said == it || said.endsWith(" $it") }) {
+            AppLog.add("send", "confirmed by voice")
+            approveSend(source = "voice")
+            return true
+        }
+        val ambiguous = listOf("ماشي", "خلاص", "أيوه", "ايوه", "تمام", "ok")
+        if (ambiguous.any { said == it }) {
+            val line = "أبعتها فعلاً؟ قول \"أبعتها\" أو دوس الزرار."
+            addAiMessage(line)
+            speak("أبعتها فعلاً؟")
+            return true
+        }
+        return false
     }
 
     /** The only place in the app that sends a message the assistant wrote. */
-    private fun approveSend() {
+    private fun approveSend(source: String = "button") {
         val draft = SendGate.pending()
         binding.sendGateBar.visibility = android.view.View.GONE
         if (draft == null) return
         SendGate.allowSendTap()
+        AppLog.add("send", "approved by $source")
         val line = ComposeFlow.sendNow(this, draft)
         SendGate.clear()
         addAiMessage(line)

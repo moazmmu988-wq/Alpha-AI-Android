@@ -25,6 +25,21 @@ object SendGate {
     var sendTapAllowed: Boolean = false
         private set
 
+    /** When the card appeared; a spoken "yes" only counts inside the window. */
+    @Volatile
+    private var shownAt = 0L
+
+    fun markShown() {
+        shownAt = System.currentTimeMillis()
+    }
+
+    /** True while a card is on screen and still inside [windowMs]. */
+    fun isOpen(windowMs: Long): Boolean {
+        if (draft == null) return false
+        if (shownAt <= 0L) return false
+        return System.currentTimeMillis() - shownAt <= windowMs
+    }
+
     /** The chat screen listens here to show the confirmation card. */
     @Volatile
     var onPending: ((Draft) -> Unit)? = null

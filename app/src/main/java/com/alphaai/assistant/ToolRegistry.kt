@@ -83,6 +83,13 @@ object ToolRegistry {
         ),
 
         Tool(
+            "read_screen_more", "تكمّل قراية الشاشة اللي بعدها لما تكون طويلة",
+            NO_ARGS,
+            command = { "" },
+            run = { _, _ -> ScreenReader.nextChunk() }
+        ),
+
+        Tool(
             "tap", "تدوس على حاجة على الشاشة باسمها أو بالنص اللي مكتوب عليها",
             schema(listOf("target"), "target" to p("string", "النص اللي مكتوب على الزرار")),
             command = { "" },
@@ -330,6 +337,12 @@ object ToolRegistry {
         },
 
         Tool(
+            "back",
+            "ترجع خطوة واحدة لورا جوه التطبيق: من الشات لقائمة المحادثات، ومن القائمة للرئيسية",
+            NO_ARGS
+        ) { "ارجع" },
+
+        Tool(
             "scroll", "تعمل سكرول لفوق أو لتحت",
             schema(
                 listOf("direction"),
@@ -420,7 +433,29 @@ object ToolRegistry {
             "forget_all", "تمسح كل اللي فاكره عن المستخدم",
             NO_ARGS,
             destructive = true
-        ) { "انسى كل حاجة" }
+        ) { "انسى كل حاجة" },
+
+        // ---- screens he can open by name: Settings, stock apps, camera ----
+        Tool("settings_display", "تفتح إعدادات الشاشة", NO_ARGS) { "إعدادات الشاشة" },
+        Tool("settings_sound", "تفتح إعدادات الصوت", NO_ARGS) { "إعدادات الصوت" },
+        Tool("settings_apps", "تفتح إدارة التطبيقات", NO_ARGS) { "إدارة التطبيقات" },
+        Tool("settings_storage", "تفتح إعدادات التخزين", NO_ARGS) { "إعدادات التخزين" },
+        Tool("settings_accessibility", "تفتح إعدادات الوصول", NO_ARGS) { "إعدادات الوصول" },
+        Tool("settings_location", "تفتح إعدادات الموقع", NO_ARGS) { "إعدادات الموقع" },
+        Tool("settings_developer", "تفتح خيارات المطور", NO_ARGS) { "خيارات المطور" },
+        Tool("settings_language", "تفتح إعدادات لغة الموبايل", NO_ARGS) { "لغة الموبايل" },
+        Tool("settings_battery_saver", "تفتح موفر البطارية", NO_ARGS) { "موفر البطارية" },
+        Tool("settings_datetime", "تفتح إعدادات التاريخ والوقت", NO_ARGS) { "تاريخ ووقت الموبايل" },
+        Tool("camera_video", "تفتح الكاميرا على تسجيل فيديو", NO_ARGS) { "صور فيديو" },
+        Tool("clock_alarms", "تفتح المنبهات المحفوظة", NO_ARGS) { "المنبهات بتاعتي" },
+        Tool("clock_timers", "تفتح المؤقتات الشغالة", NO_ARGS) { "المؤقتات بتاعتي" },
+        Tool("gmail_compose", "تفتح ميل جديد في تطبيق الإيميل", NO_ARGS) { "اكتب ميل" },
+        Tool("call_log", "تفتح سجل المكالمات", NO_ARGS) { "سجل المكالمات" },
+        Tool("contacts_open", "تفتح جهات الاتصال", NO_ARGS) { "جهات الاتصال" },
+        Tool("gallery_open", "تفتح معرض الصور", NO_ARGS) { "افتح الصور" },
+        Tool("files_open", "تفتح مدير الملفات", NO_ARGS) { "افتح الملفات" },
+        Tool("phone_dial", "تفتح لوحة الأرقام من غير ما تتصل", NO_ARGS) { "لوحة الأرقام" },
+        Tool("messages_open", "تفتح تطبيق الرسائل", NO_ARGS) { "افتح الرسائل" }
     )
 
     fun byName(name: String): Tool? = ALL.firstOrNull { it.name == name }

@@ -17,15 +17,66 @@ import java.util.ArrayDeque
  */
 object ScreenReader {
 
-    private const val MAX_NODES = 400
-    private const val MAX_LINES = 60
+    private const val MAX_NODES = 1200
+    private const val DEFAULT_CHUNK = 6000
 
-    /** The window as compact text: text, id, flags and bounds per node. */
-    fun snapshot(maxChars: Int = 3200): String {
-        val root = AccessibilityController.service?.rootInActiveWindow
+    /** The whole screen from the last snapshot, so "read on" is one call. */
+    private var lastFull: String? = null
+    private var lastOffset = 0
+
+    /**
+     * The screen as compact text: every interactive window the service can
+     * see, not only the top of the active one.
+     *
+     * That means the keyboard when it is up, a system dialog, the notification
+     * shade when it is the active window, and the parts of a scrollable list
+     * that the tree actually exposes. Nothing is silently dropped: when the
+     * text does not fit in one answer the reply says how many parts there are
+     * and [nextChunk] returns the rest.
+     */
+    fun snapshot(maxChars: Int = DEFAULT_CHUNK): String {
+        val service = AccessibilityController.service
             ?: return "مش قادر أقرا الشاشة: خدمة الوصول مش متاحة."
-        return runCatching { render(root, maxChars) }
-            .getOrElse { "حصلت مشكلة وأنا بقرا الشاشة 🙏" }
+        return runCatching {
+            val parts = ArrayList<String>()
+            val active = runCatching { service.rootInActiveWindow }.getOrNull()
+            if (active != null) {
+                val text = render(active, Int.MAX_VALUE)
+                if (text.isNotBlank()) parts.add(text)
+            }
+            runCatching {
+                service.windows?.forEach { w ->
+                    val r = runCatching { w.root }.getOrNull() ?: return@forEach
+                    if (active == null || r != active) {
+                        val text = render(r, Int.MAX_VALUE)
+                        if (text.isNotBlank()) parts.add("— نافذة تانية —\n" + text)
+                    }
+                }
+            }
+            val full = parts.joinToString("\n").ifBlank { "الشاشة مفيهاش نص مقروء." }
+            lastFull = full
+            lastOffset = 0
+            chunk(full, 0, maxChars)
+        }.getOrElse { "حصلت مشكلة وأنا بقرا الشاشة 🙏" }
+    }
+
+    /** The next part of the same screen, on request. */
+    fun nextChunk(maxChars: Int = DEFAULT_CHUNK): String {
+        val full = lastFull ?: return snapshot(maxChars)
+        if (lastOffset >= full.length) return "دي آخر الشاشة، مفيش حاجة تانية."
+        lastOffset += maxChars
+        return chunk(full, lastOffset, maxChars)
+    }
+
+    /** One part, with an explicit note when more of the screen is left. */
+    private fun chunk(full: String, from: Int, maxChars: Int): String {
+        val start = from.coerceIn(0, full.length)
+        val end = minOf(full.length, start + maxChars)
+        val body = full.substring(start, end)
+        if (end >= full.length) return body
+        val total = (full.length + maxChars - 1) / maxChars
+        val part = (end / maxChars) + 1
+        return body + "\n… لسه فيه جزء تاني من الشاشة ($part من $total). قول \"كمّل الشاشة\""
     }
 
     private fun render(root: AccessibilityNodeInfo, maxChars: Int): String {
@@ -68,8 +119,7 @@ object ScreenReader {
             }
         }
         if (out.isEmpty()) return "الشاشة مفيهاش نص مقروء."
-        val lines = out.lines().take(MAX_LINES)
-        val text = lines.joinToString("\n")
+        val text = out.toString()
         return if (text.length > maxChars) text.take(maxChars) + "\n…" else text
     }
 

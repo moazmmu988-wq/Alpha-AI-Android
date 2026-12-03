@@ -80,6 +80,9 @@ class AiClient(private val prefs: Prefs) {
         const val BUSY_AR = "السيرفر مشغول دلوقتي، جرب بعد دقيقة."
     }
 
+    /** Hard ceiling on screen steps for one instruction. */
+    private val MAX_STEPS = 8
+
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(90, TimeUnit.SECONDS)
@@ -315,50 +318,75 @@ class AiClient(private val prefs: Prefs) {
                 return@withContext Result.Ok(ok.text, p.label, emptyList(), usedModel)
             }
 
-            val outcomes = runCatching {
-                withContext(Dispatchers.Main) { onToolCalls(first.calls) }
-            }.getOrElse { first.calls.map { "⚠️ مقدرتش أنفذ ${it.name}" } }
-
-            // Second round: hand the results back so the model answers in
-            // words. No tools this time - it has to speak.
-            val saidText = (first.result as Result.Ok).text.trim()
-            val callsJson = if (first.raw.length() > 0) first.raw else JSONArray().apply {
-                first.calls.forEachIndexed { i, c ->
-                    put(
-                        JSONObject().put("id", c.id).put("type", "function")
-                            .put(
-                                "function",
-                                JSONObject().put("name", c.name).put("arguments", c.args.toString())
-                            )
-                    )
+            // ---- the agent loop ----
+            // One instruction can need several screens: open the app, find the
+            // search box, type, tap the result, go back. The model keeps taking
+            // steps until it stops asking for actions, and a hard cap stops a
+            // model that would otherwise wander forever.
+            var step = 0
+            var calls = first.calls
+            var raw = first.raw
+            var saidText = (first.result as Result.Ok).text.trim()
+            val allOutcomes = ArrayList<String>()
+            var capped = false
+            while (calls.isNotEmpty()) {
+                val outcomes = runCatching {
+                    withContext(Dispatchers.Main) { onToolCalls(calls) }
+                }.getOrElse { calls.map { "⚠️ مقدرتش أنفذ ${it.name}" } }
+                allOutcomes.addAll(outcomes)
+                val callsJson = if (raw.length() > 0) raw else JSONArray().apply {
+                    calls.forEach { c ->
+                        put(
+                            JSONObject().put("id", c.id).put("type", "function")
+                                .put(
+                                    "function",
+                                    JSONObject().put("name", c.name)
+                                        .put("arguments", c.args.toString())
+                                )
+                        )
+                    }
                 }
-            }
-            messages.put(
-                JSONObject()
-                    .put("role", "assistant")
-                    .put("content", saidText)
-                    .put("tool_calls", callsJson)
-            )
-            first.calls.forEachIndexed { index, call ->
                 messages.put(
                     JSONObject()
-                        .put("role", "tool")
-                        .put("tool_call_id", call.id)
-                        .put("content", outcomes.getOrElse(index) { "تم" })
+                        .put("role", "assistant")
+                        .put("content", saidText)
+                        .put("tool_calls", callsJson)
                 )
+                calls.forEachIndexed { index, call ->
+                    messages.put(
+                        JSONObject()
+                            .put("role", "tool")
+                            .put("tool_call_id", call.id)
+                            .put("content", outcomes.getOrElse(index) { "تم" })
+                    )
+                }
+                step++
+                if (step >= MAX_STEPS) {
+                    capped = true
+                    AppLog.add("agent", "step cap reached at $step")
+                    break
+                }
+                val next = post(
+                    key,
+                    JSONObject()
+                        .put("model", usedModel)
+                        .put("messages", messages)
+                        .put("temperature", 0.7)
+                        .put("tools", tools)
+                        .put("tool_choice", "auto")
+                )
+                val nextOk = next.result as? Result.Ok ?: break
+                saidText = nextOk.text.trim()
+                calls = next.calls
+                raw = next.raw
             }
-            val second = post(
-                key,
-                JSONObject()
-                    .put("model", usedModel)
-                    .put("messages", messages)
-                    .put("temperature", 0.7)
-            )
-            val spoken = (second.result as? Result.Ok)?.text.orEmpty()
+            if (capped) {
+                allOutcomes.add("⏹️ وقفت بعد $MAX_STEPS خطوة عشان مكملش لف. قولي تحب أكمل إزاي.")
+            }
             Result.Ok(
-                spoken.ifBlank { outcomes.joinToString("\n").ifBlank { "اتنفذ ✅" } },
+                saidText.ifBlank { allOutcomes.joinToString("\n").ifBlank { "اتنفذ ✅" } },
                 p.label,
-                outcomes,
+                allOutcomes,
                 usedModel
             )
         } catch (e: Exception) {

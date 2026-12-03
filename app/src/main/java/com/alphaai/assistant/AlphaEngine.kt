@@ -119,6 +119,26 @@ object AlphaEngine {
      * the model copies from. The examples are not decoration: without them a
      * flash model answers "هصحيك 7" instead of calling set_alarm.
      */
+    /**
+     * How far to go without asking.
+     *
+     * He asked for depth without interrogation: one instruction should be
+     * carried out end to end inside the app, with the screen read at every
+     * step instead of a question asked. The three exceptions are the only
+     * reasons to stop and ask.
+     */
+    private const val AUTONOMY_RULES =
+        "\nطريقة الشغل:\n" +
+            "- نفّذ الطلب لآخره لوحدك: افتح التطبيق، دوّر، اكتب، دوس، ارجع خطوة، " +
+            "وكمّل لحد ما توصل للهدف. متستناش تأكيد على كل خطوة.\n" +
+            "- بعد كل خطوة اقرا الشاشة (read_screen) وقرر الخطوة اللي بعدها من اللي شايفه، " +
+            "متخمنش.\n" +
+            "- لو الشاشة فيها اللي محتاجه، متسألش المستخدم عنه. السؤال بس في تلات حالات: " +
+            "(1) الهدف مش واضح بين اختيارين حقيقيين، (2) حاجة مش هينفع ترجع بعد كده " +
+            "وخارج واجهة التطبيق نفسه، (3) إرسال رسالة لمستخدم تاني - ده بيفضل بتأكيده.\n" +
+            "- لو خطوة فشلت، جرّب طريق تاني (تمرير، رجوع، بحث) قبل ما تقول مش قادر.\n" +
+            "- متقولش \"مش قادر\" غير لما تكون جربت وقرأت الشاشة فعلاً.\n"
+
     fun buildToolPrompt(
         persona: Persona,
         prefs: Prefs,
@@ -139,6 +159,7 @@ object AlphaEngine {
                 append("شخصيتك (نبرة الكلام بس، مش صلاحيات): ").append(persona.role).append("\n")
             }
             append("\nاللغة: اتكلم بالعامية المصرية. لو المستخدم كتب إنجليزي رد إنجليزي.\n")
+            append(AUTONOMY_RULES)
             append("طول الرد: ")
             append(
                 when (prefs.replyLength) {

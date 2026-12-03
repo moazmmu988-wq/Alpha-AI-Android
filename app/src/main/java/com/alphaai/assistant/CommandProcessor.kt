@@ -76,6 +76,25 @@ class CommandProcessor(private val context: Context) {
         val memResult = handleMemory(raw, text, ar)
         if (memResult != null) return memResult
 
+        // Back is an intent, not a key press: it reads the screen, takes one
+        // step, and proves the step landed before saying anything.
+        if (matches(
+                text, "ارجع", "رجوع", "اخرج من الشات", "اقفل الشات", "اطلع من الشات",
+                "اخرج من المحادثة", "اطلع من المحادثة", "قفل الشات", "ارجع لورا",
+                "go back", "back", "exit the chat", "leave the chat"
+            )
+        ) {
+            return Result(true, SmartBack.exit(context, ar))
+        }
+
+        // "read on": the rest of a screen that did not fit in one answer
+        if (matches(text, "كمّل الشاشة", "كمل الشاشة", "اقرا الباقي", "read more", "continue reading")) {
+            return Result(true, ScreenReader.nextChunk())
+        }
+
+        // ---- Settings screens and stock-app screens: one row each ----
+        handleDeepLink(text, ar)?.let { return it }
+
         return when {
             // "repeat that" - replay the last answer (also re-shows it in chat)
             matches(text, "repeat that", "say that again", "repeat the last", "كرر", "كررلي",
@@ -1151,4 +1170,165 @@ class CommandProcessor(private val context: Context) {
     companion object {
         private var torchOn = false
     }
+
+    /**
+     * One row per screen this app can open directly.
+     *
+     * Every entry is a real destination, not a description: the key list is
+     * what the user says (Arabic or English), the intent is the exact screen,
+     * and the reply is what he hears after it opens. Adding a screen is one
+     * row here and one tool row in [ToolRegistry].
+     */
+    private class DeepLink(
+        val tool: String,
+        val keys: List<String>,
+        val intent: () -> Intent,
+        val ar: String,
+        val en: String
+    )
+
+    private val deepLinks: List<DeepLink> by lazy {
+        listOf(
+            DeepLink(
+                "settings_display",
+                listOf("إعدادات الشاشة", "اعدادات الشاشة", "display settings", "screen settings"),
+                { Intent(android.provider.Settings.ACTION_DISPLAY_SETTINGS) },
+                "فتحت إعدادات الشاشة 🖥️", "Opening display settings 🖥️"
+            ),
+            DeepLink(
+                "settings_sound",
+                listOf("إعدادات الصوت", "اعدادات الصوت", "sound settings"),
+                { Intent(android.provider.Settings.ACTION_SOUND_SETTINGS) },
+                "فتحت إعدادات الصوت 🔊", "Opening sound settings 🔊"
+            ),
+            DeepLink(
+                "settings_apps",
+                listOf("إدارة التطبيقات", "ادارة التطبيقات", "app settings", "manage apps"),
+                { Intent(android.provider.Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS) },
+                "فتحت إدارة التطبيقات 📦", "Opening app management 📦"
+            ),
+            DeepLink(
+                "settings_storage",
+                listOf("إعدادات التخزين", "اعدادات التخزين", "storage settings"),
+                { Intent(android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS) },
+                "فتحت إعدادات التخزين 💾", "Opening storage settings 💾"
+            ),
+            DeepLink(
+                "settings_accessibility",
+                listOf("إعدادات الوصول", "اعدادات الوصول", "accessibility settings"),
+                { Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS) },
+                "فتحت إعدادات الوصول ♿", "Opening accessibility settings ♿"
+            ),
+            DeepLink(
+                "settings_location",
+                listOf("إعدادات الموقع", "اعدادات الموقع", "location settings"),
+                { Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS) },
+                "فتحت إعدادات الموقع 📍", "Opening location settings 📍"
+            ),
+            DeepLink(
+                "settings_developer",
+                listOf("خيارات المطور", "خيارات المطورين", "developer options"),
+                { Intent(android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS) },
+                "فتحت خيارات المطور 🛠️", "Opening developer options 🛠️"
+            ),
+            DeepLink(
+                "settings_language",
+                listOf("لغة الموبايل", "لغة الجهاز", "language settings"),
+                { Intent(android.provider.Settings.ACTION_LOCALE_SETTINGS) },
+                "فتحت إعدادات اللغة 🌐", "Opening language settings 🌐"
+            ),
+            DeepLink(
+                "settings_battery_saver",
+                listOf("موفر البطارية", "توفير البطارية", "battery saver"),
+                { Intent(android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS) },
+                "فتحت موفر البطارية 🔋", "Opening battery saver 🔋"
+            ),
+            DeepLink(
+                "settings_datetime",
+                listOf("تاريخ ووقت الموبايل", "وقت وتاريخ الموبايل", "date and time settings"),
+                { Intent(android.provider.Settings.ACTION_DATE_SETTINGS) },
+                "فتحت إعدادات التاريخ والوقت 🕒", "Opening date and time settings 🕒"
+            ),
+            DeepLink(
+                "camera_video",
+                listOf("صور فيديو", "صور فيديوهات", "record video"),
+                { Intent(android.provider.MediaStore.INTENT_ACTION_VIDEO_CAMERA) },
+                "فتحت الكاميرا على الفيديو 🎥", "Opening the video camera 🎥"
+            ),
+            DeepLink(
+                "clock_alarms",
+                listOf("المنبهات بتاعتي", "منبهاتي", "my alarms", "show alarms"),
+                { Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS) },
+                "فتحت المنبهات ⏰", "Opening alarms ⏰"
+            ),
+            DeepLink(
+                "clock_timers",
+                listOf("المؤقتات بتاعتي", "المؤقتات", "my timers", "show timers"),
+                { Intent("android.intent.action.SHOW_TIMERS") },
+                "فتحت المؤقتات ⏳", "Opening timers ⏳"
+            ),
+            DeepLink(
+                "gmail_compose",
+                listOf("اكتب ميل", "اكتب إيميل", "compose email", "new email"),
+                {
+                    Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")).apply {
+                        putExtra(Intent.EXTRA_SUBJECT, "")
+                    }
+                },
+                "فتحت ميل جديد ✉️", "Opening a new email ✉️"
+            ),
+            DeepLink(
+                "call_log",
+                listOf("سجل المكالمات", "المكالمات اللي فاتت", "call log", "recent calls"),
+                { Intent(Intent.ACTION_VIEW, Uri.parse("content://call_log/calls")) },
+                "فتحت سجل المكالمات 📞", "Opening the call log 📞"
+            ),
+            DeepLink(
+                "contacts_open",
+                listOf("جهات الاتصال", "دفتر التليفون", "contacts", "my contacts"),
+                { Intent(Intent.ACTION_VIEW, Uri.parse("content://contacts/people/")) },
+                "فتحت جهات الاتصال 👤", "Opening contacts 👤"
+            ),
+            DeepLink(
+                "gallery_open",
+                listOf("افتح الصور", "معرض الصور", "افتح المعرض", "open gallery", "my photos"),
+                { Intent(Intent.ACTION_VIEW, Uri.parse("content://media/external/images/media")) },
+                "فتحت الصور 🖼️", "Opening the gallery 🖼️"
+            ),
+            DeepLink(
+                "files_open",
+                listOf("افتح الملفات", "مدير الملفات", "open files", "file manager"),
+                {
+                    Intent(Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .setType("*/*")
+                },
+                "فتحت الملفات 📁", "Opening files 📁"
+            ),
+            DeepLink(
+                "phone_dial",
+                listOf("لوحة الأرقام", "لوحة الاتصال", "افتح الكيبورد بتاع الاتصال", "dial pad", "open dialer"),
+                { Intent(Intent.ACTION_DIAL) },
+                "فتحت لوحة الأرقام ☎️", "Opening the dial pad ☎️"
+            ),
+            DeepLink(
+                "messages_open",
+                listOf("افتح الرسائل", "الرسائل بتاعتي", "open messages", "my messages"),
+                { Intent(Intent.ACTION_VIEW, Uri.parse("sms:")) },
+                "فتحت الرسائل 💬", "Opening messages 💬"
+            )
+        )
+    }
+
+    /** Returns null when the sentence is not one of the deep links. */
+    private fun handleDeepLink(text: String, ar: Boolean): Result? {
+        val hit = deepLinks.firstOrNull { link ->
+            link.keys.any { key -> text == key || text.contains(key) }
+        } ?: return null
+        AppLog.add("deeplink", hit.tool)
+        return launchIntent(hit.intent(), ar, hit.ar, hit.en)
+    }
+
+    /** Deep links that exist, for the diagnostics screen and the report. */
+    fun deepLinkTools(): List<String> = deepLinks.map { it.tool }
 }

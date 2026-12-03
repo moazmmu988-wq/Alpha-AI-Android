@@ -196,9 +196,11 @@ class AssistantService : Service(), VoiceManager.Listener {
                 ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                 ?.firstOrNull()?.trim().orEmpty()
             if (text.isNotEmpty()) {
+                silentTurns = 0
+                lastSpeechAt = System.currentTimeMillis()
                 handleHeard(text)
             } else {
-                scheduleRelisten(400)
+                scheduleRelisten(silentDelay(400))
             }
         }
 
@@ -210,7 +212,10 @@ class AssistantService : Service(), VoiceManager.Listener {
                 SpeechRecognizer.ERROR_CLIENT -> 3000L
                 else -> 1200L
             }
-            scheduleRelisten(delayMs)
+            val wait = if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+            ) silentDelay(delayMs) else delayMs
+            if (wait > 0) scheduleRelisten(wait)
         }
 
         override fun onReadyForSpeech(params: Bundle?) {}
@@ -220,6 +225,47 @@ class AssistantService : Service(), VoiceManager.Listener {
         override fun onPartialResults(partialResults: Bundle?) {}
         override fun onEvent(eventType: Int, params: Bundle?) {}
         override fun onEndOfSpeech() {}
+    }
+
+    /** Silent turns in a row, and when speech was last actually heard. */
+    private var silentTurns = 0
+    private var lastSpeechAt = System.currentTimeMillis()
+
+    /**
+     * A loop that hears nothing must not spin at full rate forever.
+     *
+     * Each silent turn doubles the wait (capped at eight seconds), and a long
+     * idle stretch ends continuous mode with one short line instead of
+     * burning the battery in a loop that will never hear anything.
+     */
+    private fun silentDelay(base: Long): Long {
+        silentTurns++
+        val idleMs = System.currentTimeMillis() - lastSpeechAt
+        if (silentTurns > 14 || idleMs > 120_000L) {
+            AppLog.add("listen", "idle out after $silentTurns silent turns")
+            stopContinuousQuietly()
+            return 0L
+        }
+        val factor = 1L shl minOf(silentTurns, 4)
+        return minOf(base * factor, 8_000L)
+    }
+
+    /** One short line, then continuous mode ends on its own. */
+    private fun stopContinuousQuietly() {
+        if (!active) return
+        runCatching { Prefs(this).backgroundListening = false }
+        stopAfterSpeech = true
+        runCatching {
+            val persona = Persona.valueOf(Prefs(this).backgroundPersona)
+            VoiceManager.speak(
+                this,
+                "قفلت الاستماع عشان مفيش كلام. قولي يا ألفا لما تحتاجني.",
+                persona,
+                persona.voiceRate * Prefs(this).voiceSpeed,
+                persona.voicePitch
+            )
+        }
+        if (!VoiceManager.isSpeaking()) stopSelf()
     }
 
     private fun scheduleRelisten(delayMs: Long) {

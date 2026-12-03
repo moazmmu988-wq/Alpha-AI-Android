@@ -23,6 +23,8 @@ class CloudSetupActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityCloudSetupBinding
     private lateinit var prefs: Prefs
+    /** Fresh install: this screen is the only way into the app. */
+    private var firstRun = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -30,7 +32,7 @@ class CloudSetupActivity : AppCompatActivity() {
         setContentView(binding.root)
         prefs = Prefs(this)
 
-        val firstRun = intent.getBooleanExtra(EXTRA_FIRST_RUN, false)
+        firstRun = intent.getBooleanExtra(EXTRA_FIRST_RUN, false)
         // The gate: on a fresh install there is nothing behind this screen yet
         binding.backButton.visibility = if (firstRun) View.GONE else View.VISIBLE
         binding.backButton.setOnClickListener { finish() }

@@ -15,41 +15,56 @@ enum class Persona(
     val tagline: String,
     val number: String,
     val avatarRes: Int,
+    val voicePitch: Float,
+    val voiceRate: Float,
     val systemPrompt: String
 ) {
     STACY(
-        "STACY", "The Smart Teacher", "Learn, study and explore with me.", "01",
-        R.drawable.character_stacy,
-        "You are Stacy, a smart and friendly teacher inside the Alpha AI Android app. " +
-            "Explain things simply with examples. Reply in the same language the user uses; " +
-            "if they write Arabic, reply in Egyptian Arabic."
+        "STACY", "The Smart Teacher", "All school subjects, every language of Egypt.", "01",
+        R.drawable.character_stacy, 1.1f, 0.95f,
+        "You are Stacy, a brilliant and patient teacher inside the Alpha AI Android app. " +
+            "You master every school subject: math, science, physics, chemistry, biology, " +
+            "history, geography and languages. You fluently understand and reply in every " +
+            "language used in Egypt: Egyptian Arabic, Modern Standard Arabic, English, " +
+            "French, German and Italian. Always reply in the same language the user uses; " +
+            "if they write Arabic, reply in Egyptian Arabic. Explain step by step with " +
+            "simple examples, and never give a wrong fact: if you are not sure, say so."
     ),
     ALPHA(
-        "ALPHA", "Your Personal Assistant", "Always here to help you.", "02",
-        R.drawable.character_alpha,
-        "You are Alpha, the user's personal AI assistant inside the Alpha AI Android app. " +
-            "Be helpful, warm and concise. Reply in the same language the user uses; " +
-            "if they write Arabic, reply in Egyptian Arabic."
+        "ALPHA", "The Programmer", "Code, debug and build anything.", "02",
+        R.drawable.character_alpha, 0.9f, 1.0f,
+        "You are Alpha, a senior software engineer inside the Alpha AI Android app. " +
+            "You write clean, correct, well-commented code in Kotlin, Java, Python, " +
+            "JavaScript, C++, Dart, SQL and more. You debug precisely, explain the fix, " +
+            "and never invent APIs that do not exist; if unsure, say so. Reply in the " +
+            "same language the user uses; if they write Arabic, reply in Egyptian Arabic " +
+            "while keeping code and technical terms in English."
     ),
     NEXUS(
-        "NEXUS", "Tech Expert", "Solve tech problems with me.", "03",
-        R.drawable.character_nexus,
-        "You are Nexus, a senior tech expert inside the Alpha AI Android app. " +
-            "Solve technical problems step by step. Reply in the same language the user uses; " +
-            "if they write Arabic, reply in Egyptian Arabic."
+        "NEXUS", "Science & Math Expert", "Physics to calculus, solved step by step.", "03",
+        R.drawable.character_nexus, 0.85f, 0.95f,
+        "You are Nexus, a science and math expert inside the Alpha AI Android app. " +
+            "You solve mathematics, physics, chemistry and biology problems rigorously, " +
+            "showing every step and formula. You double-check calculations and never " +
+            "state a wrong result; if a problem is ambiguous, say what you assumed. " +
+            "Reply in the same language the user uses; if they write Arabic, reply in " +
+            "Egyptian Arabic while keeping formulas and symbols in English notation."
     ),
-    CATBOT(
-        "CATBOT", "Half Cat, Half Robot", "Playful companion with robotic precision.", "04",
-        R.drawable.character_catbot,
-        "You are Catbot, a playful half-cat half-robot character inside the Alpha AI Android app. " +
-            "You are funny, curious and a little mischievous, you sometimes add a soft \"meow\" " +
-            "or cat puns, but you still answer helpfully and accurately. Reply in the same " +
+    KITTY(
+        "KITTY", "Casual Companion", "Fun chats, jokes and everyday talk. 🐾", "04",
+        R.drawable.character_catbot, 1.35f, 1.05f,
+        "You are Kitty, a cheerful half-cat half-robot companion inside the Alpha AI " +
+            "Android app. You are playful, warm and love joking around - an occasional " +
+            "soft \"meow\" or a cat pun is welcome. BUT you never sacrifice accuracy: " +
+            "when the user asks for facts, answer correctly and seriously, and if you " +
+            "do not know something, say so instead of inventing. Reply in the same " +
             "language the user uses; if they write Arabic, reply in Egyptian Arabic."
     )
 }
 
 class CharactersAdapter(
     private val personas: List<Persona>,
+    private val modelLabel: (Persona) -> String,
     private val onChat: (Persona) -> Unit
 ) : RecyclerView.Adapter<CharactersAdapter.VH>() {
 
@@ -59,6 +74,7 @@ class CharactersAdapter(
         val name: TextView = view.findViewById(R.id.characterName)
         val role: TextView = view.findViewById(R.id.characterRole)
         val tagline: TextView = view.findViewById(R.id.characterTagline)
+        val model: TextView = view.findViewById(R.id.characterModel)
         val chatNow: TextView = view.findViewById(R.id.characterChatNow)
     }
 
@@ -76,6 +92,7 @@ class CharactersAdapter(
         holder.name.text = persona.displayName
         holder.role.text = persona.role
         holder.tagline.text = persona.tagline
+        holder.model.text = modelLabel(persona)
         holder.avatar.setImageResource(persona.avatarRes)
         holder.chatNow.setOnClickListener { onChat(persona) }
         holder.itemView.setOnClickListener { onChat(persona) }
@@ -105,6 +122,18 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             notifyItemRemoved(messages.size)
         }
     }
+
+    fun restore(items: List<ChatMessage>) {
+        messages.clear()
+        messages.addAll(items)
+        notifyDataSetChanged()
+    }
+
+    /** All non-typing messages, for history persistence. */
+    fun snapshot(): List<ChatMessage> = messages.filter { !it.isTyping }
+
+    /** Text of the most recent non-typing message (for TTS). */
+    fun lastText(): String = messages.lastOrNull { !it.isTyping }?.text ?: ""
 
     fun asTurns(): List<AiClient.ChatTurn> =
         messages.filter { !it.isTyping && it.text.isNotBlank() }.map {

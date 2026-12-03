@@ -73,6 +73,20 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/characterModel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:background="@drawable/bg_input_bar"
+            android:paddingStart="8dp"
+            android:paddingEnd="8dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="4dp"
+            android:text="Qwen2.5 1.5B · 1.0 GB"
+            android:textColor="@color/blue_700"
+            android:textSize="10sp" />
+
+        <TextView
             android:id="@+id/characterChatNow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

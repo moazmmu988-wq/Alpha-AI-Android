@@ -30,12 +30,69 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_VOICE_LANG, "ar-EG") ?: "ar-EG"
         set(value) = sp.edit().putString(KEY_VOICE_LANG, value).apply()
 
+    /** Prefer on-device models over the cloud API when a model is downloaded. */
+    var preferLocal: Boolean
+        get() = sp.getBoolean(KEY_PREFER_LOCAL, true)
+        set(value) = sp.edit().putBoolean(KEY_PREFER_LOCAL, value).apply()
+
+    var genMaxTokens: Int
+        get() = sp.getInt(KEY_MAX_TOKENS, 512)
+        set(value) = sp.edit().putInt(KEY_MAX_TOKENS, value.coerceIn(32, 4096)).apply()
+
+    var genContextSize: Int
+        get() = sp.getInt(KEY_CONTEXT_SIZE, 2048)
+        set(value) = sp.edit().putInt(KEY_CONTEXT_SIZE, value.coerceIn(512, 8192)).apply()
+
+    var genThreads: Int
+        get() = sp.getInt(KEY_THREADS, 4)
+        set(value) = sp.edit().putInt(KEY_THREADS, value.coerceIn(1, 8)).apply()
+
+    var genTemperature: Float
+        get() = sp.getFloat(KEY_TEMPERATURE, 0.7f)
+        set(value) = sp.edit().putFloat(KEY_TEMPERATURE, value.coerceIn(0f, 2f)).apply()
+
+    var permissionsAsked: Boolean
+        get() = sp.getBoolean(KEY_PERMS_ASKED, false)
+        set(value) = sp.edit().putBoolean(KEY_PERMS_ASKED, value).apply()
+
+    // ---- downloaded models ----
+
+    fun isModelDownloaded(key: String): Boolean =
+        sp.getStringSet(KEY_MODELS, emptySet())?.contains(key) == true
+
+    fun setModelDownloaded(key: String, downloaded: Boolean) {
+        val set = sp.getStringSet(KEY_MODELS, emptySet())?.toMutableSet() ?: mutableSetOf()
+        if (downloaded) set.add(key) else set.remove(key)
+        sp.edit().putStringSet(KEY_MODELS, set).apply()
+    }
+
+    fun clearDownloadedModels() = sp.edit().remove(KEY_MODELS).apply()
+
+    // ---- per-character chat history ----
+
+    fun chatHistory(personaName: String): String =
+        sp.getString(KEY_CHAT_PREFIX + personaName, "[]") ?: "[]"
+
+    fun saveChatHistory(personaName: String, json: String) =
+        sp.edit().putString(KEY_CHAT_PREFIX + personaName, json).apply()
+
+    fun clearChatHistory(personaName: String) =
+        sp.edit().remove(KEY_CHAT_PREFIX + personaName).apply()
+
     companion object {
         private const val KEY_API_BASE = "api_base"
         private const val KEY_API_KEY = "api_key"
         private const val KEY_API_MODEL = "api_model"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_VOICE_LANG = "voice_lang"
+        private const val KEY_PREFER_LOCAL = "prefer_local"
+        private const val KEY_MAX_TOKENS = "gen_max_tokens"
+        private const val KEY_CONTEXT_SIZE = "gen_context_size"
+        private const val KEY_THREADS = "gen_threads"
+        private const val KEY_TEMPERATURE = "gen_temperature"
+        private const val KEY_PERMS_ASKED = "permissions_asked"
+        private const val KEY_MODELS = "downloaded_models"
+        private const val KEY_CHAT_PREFIX = "chat_history_"
 
         const val DEFAULT_API_BASE = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-4o-mini"

@@ -1,6 +1,8 @@
 package com.alphaai.assistant
 
 import android.Manifest
+import android.app.ActivityManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -8,14 +10,22 @@ import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
+import android.view.Gravity
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.alphaai.assistant.databinding.ActivityChatBinding
+import dev.ffmpegkit.llama.LlamaConfig
 import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
@@ -24,23 +34,26 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var aiClient: AiClient
     private lateinit var commands: CommandProcessor
+    private lateinit var modelManager: ModelManager
     private val adapter = ChatAdapter()
 
-    private var persona: Persona = Persona.ALPHA
+    private var persona: Persona = Persona.KITTY
+    private var tier: ModelCatalog.Tier? = null
     private var speechRecognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private var listening = false
+    private var askedAboutModel = false
 
     private var pendingRetryText: String? = null
-    private var startVoiceWhenReady = false
+    private var pendingPermission: String? = null
 
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val permission = pendingPermission
             if (!granted) {
                 addAiMessage(
-                    if (isArabicUi()) "مشكلة: الإذن اترفض. تقدر تسمح بيه من إعدادات التطبيق."
+                    if (isArabicUi()) "الإذن اترفض. تقدر تسمح بيه من إعدادات التطبيق."
                     else "Permission denied. You can allow it from the app settings."
                 )
                 return@registerForActivityResult
@@ -52,8 +65,6 @@ class ChatActivity : AppCompatActivity() {
             pendingRetryText = null
         }
 
-    private var pendingPermission: String? = null
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityChatBinding.inflate(layoutInflater)
@@ -62,15 +73,19 @@ class ChatActivity : AppCompatActivity() {
         prefs = Prefs(this)
         aiClient = AiClient(prefs)
         commands = CommandProcessor(this)
+        modelManager = ModelManager(this, prefs)
 
         persona = intent.getStringExtra(EXTRA_PERSONA)
             ?.let { name -> Persona.values().firstOrNull { it.name == name } }
-            ?: Persona.ALPHA
-        startVoiceWhenReady = intent.getBooleanExtra(EXTRA_START_VOICE, false)
+            ?: Persona.KITTY
+        tier = ModelCatalog.tierForRam(deviceRamBytes())
 
         binding.personaName.text = persona.displayName
-        binding.personaStatus.text = getString(R.string.online)
         binding.personaAvatar.setImageResource(persona.avatarRes)
+        refreshModelStatus()
+        binding.personaStatus.setOnClickListener {
+            startActivity(Intent(this, ModelsActivity::class.java))
+        }
         binding.backButton.setOnClickListener { finish() }
 
         binding.chatRecycler.layoutManager =
@@ -97,18 +112,138 @@ class ChatActivity : AppCompatActivity() {
 
         binding.micButton.setOnClickListener { onMicClicked() }
 
-        // Greeting
-        addAiMessage(
-            when (persona) {
-                Persona.STACY -> "Hi! I'm Stacy, your smart teacher. Ask me anything you want to learn. أهلاً! أنا ستايسي، اسألني أي حاجة عايز تتعلمها 📚"
-                Persona.NEXUS -> "Nexus here. Hit me with your tech problems. أنا نيكسوس، خبيرك التقني - ورّيني المشكلة 👨‍💻"
-                Persona.CATBOT -> "Meow! I'm Catbot, half cat half robot, fully at your service. مياو! أنا كاتبوت، نصي قطة ونصي روبوت، اسألني أي حاجة 🐾"
-                Persona.ALPHA -> "Hey! I'm Alpha, your personal assistant. Try: \"set an alarm for 7 am\", \"open YouTube\" or just chat with me. أهلاً! أنا ألفا، مساعدك الشخصي. جرّب تقولي: اعملي منبه الساعة 7، افتح يوتيوب، أو كلمّني عادي 💙"
-            }
-        )
+        // Restore previous conversation with this character
+        restoreHistory()
 
-        if (startVoiceWhenReady) {
+        if (adapter.itemCount == 0) {
+            addAiMessage(greeting(), speak = false)
+        }
+
+        if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
+        }
+
+        // Offer the on-device model the first time a character is opened
+        binding.messageInput.postDelayed({ maybeOfferModelDownload() }, 600)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshModelStatus()
+    }
+
+    // ---------- personas / greeting ----------
+
+    private fun greeting(): String = when (persona) {
+        Persona.STACY -> "Hi! I'm Stacy, your teacher for every school subject, in every language of Egypt. أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية وبكل لغات مصر 📚"
+        Persona.ALPHA -> "Alpha here, your programming expert. Send me code, bugs or ideas. أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻"
+        Persona.NEXUS -> "Nexus online. Science and math, solved step by step. أنا نيكسوس، خبير العلوم والرياضيات - هنحل أي مسألة خطوة بخطوة 🧮"
+        Persona.KITTY -> "Meow! I'm Kitty, here for fun chats and jokes - but always with correct facts. مياو! أنا كيتي، للكلام العادي والهزار، بس معلوماتي مظبوطة 🐾"
+    }
+
+    private fun refreshModelStatus() {
+        val downloaded = modelManager.downloadedTier(persona)
+        binding.personaStatus.text = when {
+            downloaded != null -> "On-device: ${ModelCatalog.displayName(persona, downloaded)} ✓"
+            prefs.apiKey.isNotBlank() -> "Cloud AI · tap for offline model"
+            else -> "Tap to download offline model"
+        }
+        binding.personaStatus.setTextColor(
+            ContextCompat.getColor(
+                this,
+                if (downloaded != null) android.R.color.holo_green_dark else R.color.text_secondary
+            )
+        )
+    }
+
+    // ---------- model download ----------
+
+    private fun maybeOfferModelDownload() {
+        if (askedAboutModel) return
+        val currentTier = tier ?: return
+        if (modelManager.isDownloaded(persona, currentTier)) return
+        askedAboutModel = true
+
+        val modelName = ModelCatalog.displayName(persona, currentTier)
+        val size = ModelCatalog.formatSize(currentTier.totalBytes)
+        AlertDialog.Builder(this)
+            .setTitle("Download $modelName?")
+            .setMessage(
+                "To chat with ${persona.displayName} fully offline, the app downloads an " +
+                    "on-device AI model from Hugging Face.\n\n" +
+                    "Model: $modelName\n" +
+                    "Size: $size\n" +
+                    "Recommended for: ${currentTier.ramLabel}\n\n" +
+                    "Download over Wi-Fi. You can also manage models anytime from the Models tab."
+            )
+            .setPositiveButton("Download") { _, _ -> startModelDownload(currentTier) }
+            .setNeutralButton("Not now", null)
+            .show()
+    }
+
+    private fun startModelDownload(currentTier: ModelCatalog.Tier) {
+        val density = resources.displayMetrics.density
+        fun dp(v: Int) = (v * density).toInt()
+
+        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+            max = 1000
+        }
+        val statusText = TextView(this).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, dp(12), 0, 0)
+            textSize = 13f
+        }
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), 0)
+            addView(progressBar)
+            addView(statusText)
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Downloading ${ModelCatalog.displayName(persona, currentTier)}")
+            .setView(container)
+            .setNegativeButton("Cancel") { _, _ -> downloadCancelled = true }
+            .setCancelable(false)
+            .create()
+        downloadCancelled = false
+        dialog.show()
+
+        val total = currentTier.totalBytes
+        lifecycleScope.launch {
+            try {
+                modelManager.download(persona, currentTier) { done, totalBytes ->
+                    if (downloadCancelled) throw ModelDownloadException("cancelled")
+                    runOnUiThread {
+                        if (dialog.isShowing) {
+                            progressBar.progress = ((done * 1000L) / totalBytes).toInt()
+                            statusText.text =
+                                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(totalBytes)}" +
+                                    " (${(done * 100 / totalBytes)}%)"
+                        }
+                    }
+                }
+                if (downloadCancelled) {
+                    runCatching { modelManager.deleteModel(persona, currentTier) }
+                    dialog.dismiss()
+                    addAiMessage("Download cancelled. ألغيت التحميل - تقدر تجرب تاني من تاب Models.")
+                } else {
+                    dialog.dismiss()
+                    addAiMessage("✅ ${ModelCatalog.displayName(persona, currentTier)} downloaded! Now ${persona.displayName} works fully offline. اتم التحميل، دلوقتي أقدر أرد عليك من غير نت 🎉")
+                    refreshModelStatus()
+                }
+            } catch (e: Exception) {
+                dialog.dismiss()
+                if (downloadCancelled) {
+                    runCatching { modelManager.deleteModel(persona, currentTier) }
+                    addAiMessage("Download cancelled.")
+                } else {
+                    addAiMessage(
+                        "Model download failed (${e.javaClass.simpleName}). Check your " +
+                            "connection and free storage, then try again from the Models tab. " +
+                            "التحميل فشل - اتأكد من النت والمساحة وجرب تاني."
+                    )
+                }
+            }
         }
     }
 
@@ -128,6 +263,9 @@ class ChatActivity : AppCompatActivity() {
         } else {
             Locale.US
         }
+        // Each character has its own voice
+        engine.setPitch(persona.voicePitch)
+        engine.setSpeechRate(persona.voiceRate)
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "alpha_reply")
     }
 
@@ -225,6 +363,7 @@ class ChatActivity : AppCompatActivity() {
     private fun handleUserText(text: String, isRetry: Boolean) {
         if (!isRetry) {
             adapter.add(ChatMessage(text, isUser = true))
+            persistHistory()
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         }
 
@@ -243,7 +382,61 @@ class ChatActivity : AppCompatActivity() {
             return
         }
 
-        // AI chat
+        val localTier = modelManager.downloadedTier(persona)
+        if (prefs.preferLocal && localTier != null) {
+            chatLocally(text, localTier)
+        } else {
+            chatWithApi()
+        }
+    }
+
+    private fun chatLocally(text: String, localTier: ModelCatalog.Tier) {
+        addAiMessage("", typing = true)
+        binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+        val history = adapter.asTurns().dropLast(1).takeLast(6)
+        val prompt = buildString {
+            history.forEach { turn ->
+                append(if (turn.role == "user") "User: " else "Assistant: ")
+                append(turn.content)
+                append('\n')
+            }
+            append("User: ").append(text).append('\n')
+            append("Assistant:")
+        }
+        lifecycleScope.launch {
+            try {
+                val modelFile = modelManager.modelEntryFile(persona, localTier)
+                val model = LlmEngine.ensureLoaded(
+                    modelFile.absolutePath,
+                    LlamaConfig(
+                        contextSize = minOf(prefs.genContextSize, localTier.contextSize),
+                        threads = prefs.genThreads,
+                        temperature = prefs.genTemperature
+                    )
+                )
+                val reply = LlmEngine.complete(
+                    model, prompt, persona.systemPrompt, prefs.genMaxTokens
+                )
+                adapter.removeLastIfTyping()
+                addAiMessage(
+                    reply.ifBlank {
+                        "(empty reply - try rephrasing) جرّب تعيد صياغة السؤال."
+                    }
+                )
+                speak(adapter.lastText())
+            } catch (e: Exception) {
+                adapter.removeLastIfTyping()
+                addAiMessage(
+                    "Local model error (${e.javaClass.simpleName}). If this keeps " +
+                        "happening, try a smaller model from the Models tab or use the " +
+                        "cloud API. حصل خطأ في النموذج المحلي."
+                )
+            }
+            persistHistory()
+        }
+    }
+
+    private fun chatWithApi() {
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns()
@@ -252,13 +445,51 @@ class ChatActivity : AppCompatActivity() {
             adapter.removeLastIfTyping()
             addAiMessage(reply)
             speak(reply)
+            persistHistory()
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         }
     }
 
-    private fun addAiMessage(text: String, typing: Boolean = false) {
+    private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {
         adapter.add(ChatMessage(text, isUser = false, isTyping = typing))
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+        if (!typing) persistHistory()
+        if (speak) speak(text)
+    }
+
+    // ---------- history persistence ----------
+
+    private fun persistHistory() {
+        try {
+            val arr = JSONArray()
+            adapter.snapshot().takeLast(30).forEach { msg ->
+                arr.put(JSONObject().put("u", msg.isUser).put("t", msg.text))
+            }
+            prefs.saveChatHistory(persona.name, arr.toString())
+        } catch (e: Exception) {
+            // history is best-effort
+        }
+    }
+
+    private fun restoreHistory() {
+        try {
+            val arr = JSONArray(prefs.chatHistory(persona.name))
+            val items = mutableListOf<ChatMessage>()
+            for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                items.add(ChatMessage(o.getString("t"), o.getBoolean("u")))
+            }
+            adapter.restore(items)
+        } catch (e: Exception) {
+            // ignore corrupted history
+        }
+    }
+
+    private fun deviceRamBytes(): Long {
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem
     }
 
     private fun isArabicUi(): Boolean = prefs.voiceLanguage.startsWith("ar")
@@ -277,5 +508,8 @@ class ChatActivity : AppCompatActivity() {
     companion object {
         const val EXTRA_PERSONA = "extra_persona"
         const val EXTRA_START_VOICE = "extra_start_voice"
+
+        @Volatile
+        private var downloadCancelled = false
     }
 }

@@ -150,6 +150,9 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     /** Long-press: star/unstar into favorites. */
     var onStar: ((ChatMessage) -> Unit)? = null
 
+    /** Long-press on an AI bubble: speak this message aloud. */
+    var onSpeak: ((ChatMessage) -> Unit)? = null
+
     fun add(message: ChatMessage) {
         finishReveal()
         messages.add(message)
@@ -267,12 +270,27 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                     }
                     .show()
             } else if (star != null && !message.isTyping && message.text.isNotBlank()) {
-                // AI bubble: Copy / Star
+                // AI bubble: Copy / Star / Speak / Copy code (when present)
+                val hasCode = message.text.contains("```")
+                val items = mutableListOf("Copy", "⭐ Star", "🔊 Speak")
+                if (hasCode) items.add("Copy code")
                 android.app.AlertDialog.Builder(view.context)
-                    .setItems(arrayOf("Copy", "⭐ Star")) { _, which ->
-                        when (which) {
-                            0 -> copy()
-                            1 -> star.invoke(message)
+                    .setItems(items.toTypedArray()) { _, which ->
+                        when (items[which]) {
+                            "Copy" -> copy()
+                            "⭐ Star" -> star.invoke(message)
+                            "🔊 Speak" -> onSpeak?.invoke(message)
+                            "Copy code" -> {
+                                val code = Regex("```(?:\w+)?\n?([\s\S]*?)```")
+                                    .find(message.text)?.groupValues?.get(1)?.trim()
+                                    ?: message.text
+                                val cm = view.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                                    as android.content.ClipboardManager
+                                cm.setPrimaryClip(android.content.ClipData.newPlainText("code", code))
+                                android.widget.Toast.makeText(
+                                    view.context, "Code copied", android.widget.Toast.LENGTH_SHORT
+                                ).show()
+                            }
                         }
                     }
                     .show()
@@ -288,6 +306,10 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             else -> message.text
         }
         textView.textSize = 15f * fontScale
+        // Code-heavy replies read better in monospace
+        textView.typeface =
+            if (!message.isUser && message.text.contains("```")) android.graphics.Typeface.MONOSPACE
+            else android.graphics.Typeface.DEFAULT
         // Slide-in for newly appended messages only
         if (position > lastAnimatedPosition && !message.isTyping) {
             lastAnimatedPosition = position

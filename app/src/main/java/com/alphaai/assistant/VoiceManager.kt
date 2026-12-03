@@ -102,7 +102,8 @@ object VoiceManager {
         val arabic = cleaned.any { it in '؀'..'ۿ' }
         val prefs = Prefs(context)
         val modelManager = ModelManager(context, prefs)
-        val finalPitch = pitch * prefs.voicePitch
+        val finalPitch = pitch * prefs.voicePitch * prefs.personaPitchFactor(persona.name)
+        val tunedRate = rate * prefs.personaRateFactor(persona.name)
         manualVoiceName = prefs.selectedVoiceName.ifBlank { null }
 
         if (arabic && prefs.neuralVoiceEnabled &&
@@ -112,11 +113,11 @@ object VoiceManager {
             // The neural model is single-speaker, so persona identity comes
             // from tempo: amplify each character's rate so the four voices
             // are clearly distinct (teacher calm, cat playful, etc.).
-            val neuralSpeed = (rate * (1f + (persona.voiceRate - 1f) * 2.2f))
+            val neuralSpeed = (tunedRate * (1f + (persona.voiceRate - 1f) * 2.2f))
                 .coerceIn(0.6f, 1.6f)
             speakNeural(context, cleaned, neuralSpeed)
         } else {
-            speakChunkedAndroid(context, cleaned, arabic, rate, finalPitch)
+            speakChunkedAndroid(context, cleaned, arabic, tunedRate, finalPitch)
         }
     }
 

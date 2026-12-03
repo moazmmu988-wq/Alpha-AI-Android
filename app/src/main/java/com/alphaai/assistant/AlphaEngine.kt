@@ -66,8 +66,10 @@ object AlphaEngine {
     fun buildSystemPrompt(persona: Persona, prefs: Prefs): String {
         val extra = prefs.extraPrompt(persona.name).trim()
         val memories = prefs.memories()
+        val override = prefs.promptOverride(persona.name)
         return buildString {
-            append(persona.systemPrompt)
+            // A full custom prompt replaces the built-in persona (advanced users)
+            append(if (override.isNotBlank()) override else persona.systemPrompt)
             if (memories.isNotEmpty()) {
                 append("\n\nThings the user asked you to remember (use them naturally, ")
                 append("never recite the list):\n")
@@ -110,6 +112,10 @@ object AlphaEngine {
         if (!forced) checkMemory(context, safe, effectiveContextSize(safe, prefs, context))
         val prompt = buildPrompt(history, userText, prefs.historyTurns)
         val system = buildSystemPrompt(persona, prefs)
+        // NOTE: no hard timeout here on purpose - cancelling the coroutine
+        // would not stop the native llama.cpp call, and releasing the model
+        // while it decodes is a use-after-free. The watchdog in background
+        // mode and the user's ability to leave the chat cover hangs.
         val raw = runWithRetry(modelManager, safe, prompt, system, prefs)
         val (spoken, actions) = parseActions(raw)
         // Session stats

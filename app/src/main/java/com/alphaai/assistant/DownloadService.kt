@@ -75,6 +75,12 @@ class DownloadService : Service() {
         return START_STICKY
     }
 
+    /** One automatic retry per target - transient network drops are common. */
+    private val retriedTargets = mutableSetOf<String>()
+
+    /** Set in catch, consumed in finally (finally owns queue handoff). */
+    private var retryPlannedFor: String? = null
+
     private var lastSpeedText: String = ""
     private var lastEtaText: String = ""
     private var lastDone: Long = 0
@@ -166,26 +172,54 @@ class DownloadService : Service() {
                 // Catch everything (incl. OutOfMemoryError): a download must
                 // never take the whole app down.
                 val cancelled = DownloadBus.isCancelRequested()
-                DownloadBus.publish(
-                    DownloadBus.State(
-                        targetId, label, 0, total,
-                        if (cancelled) DownloadBus.Status.CANCELLED else DownloadBus.Status.ERROR,
-                        e.message
+                // Auto-retry once on network-style failures (not on cancel,
+                // storage or GGUF errors - those need user action anyway).
+                val networkish = !cancelled && e !is ModelDownloadException &&
+                    targetId !in retriedTargets
+                if (networkish) {
+                    retriedTargets.add(targetId)
+                    retryPlannedFor = targetId
+                    DownloadBus.publish(
+                        DownloadBus.State(
+                            targetId, label, 0, total, DownloadBus.Status.RUNNING,
+                            speedText = "retrying…"
+                        )
                     )
-                )
-                notifyFinished(
-                    if (cancelled) "Download cancelled: $label"
-                    else "Download failed: $label - ${e.message ?: "check connection"}"
-                )
+                    updateNotification("Retrying: $label", 0, total, true)
+                }
+                if (!networkish) {
+                    DownloadBus.publish(
+                        DownloadBus.State(
+                            targetId, label, 0, total,
+                            if (cancelled) DownloadBus.Status.CANCELLED else DownloadBus.Status.ERROR,
+                            e.message
+                        )
+                    )
+                    notifyFinished(
+                        if (cancelled) "Download cancelled: $label"
+                        else "Download failed: $label - ${e.message ?: "check connection"}"
+                    )
+                }
             } finally {
                 CrashLogger.clearBreadcrumb(this@DownloadService)
                 DownloadBus.markRunning(null)
-                val next = DownloadBus.nextTarget()
-                if (next != null && !DownloadBus.isCancelRequested()) {
-                    startTarget(next)
-                } else {
-                    stopForeground(STOP_FOREGROUND_REMOVE)
-                    stopSelf()
+                val retry = retryPlannedFor
+                retryPlannedFor = null
+                when {
+                    retry != null && !DownloadBus.isCancelRequested() -> {
+                        // Give the network a breath, then retry the same target
+                        kotlinx.coroutines.delay(5_000)
+                        if (!DownloadBus.isCancelRequested()) startTarget(retry)
+                    }
+                    else -> {
+                        val next = DownloadBus.nextTarget()
+                        if (next != null && !DownloadBus.isCancelRequested()) {
+                            startTarget(next)
+                        } else {
+                            stopForeground(STOP_FOREGROUND_REMOVE)
+                            stopSelf()
+                        }
+                    }
                 }
             }
         }

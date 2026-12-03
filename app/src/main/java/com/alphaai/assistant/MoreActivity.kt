@@ -207,17 +207,43 @@ class MoreActivity : AppCompatActivity() {
         binding.extraPersonaKitty.setOnClickListener { selectExtraPersona(Persona.KITTY) }
         selectExtraPersona(Persona.KITTY)
         binding.saveExtraPromptButton.setOnClickListener {
-            prefs.setExtraPrompt(
-                extraPromptPersona.name,
-                binding.extraPromptInput.text?.toString().orEmpty()
-            )
+            val text = binding.extraPromptInput.text?.toString().orEmpty()
+            if (binding.overridePromptSwitch.isChecked) {
+                // Advanced: the text fully replaces the built-in persona
+                prefs.setPromptOverride(extraPromptPersona.name, text)
+            } else {
+                prefs.setPromptOverride(extraPromptPersona.name, "")
+                prefs.setExtraPrompt(extraPromptPersona.name, text)
+            }
             Toast.makeText(this, getString(R.string.saved), Toast.LENGTH_SHORT).show()
         }
+        binding.overridePromptSwitch.setOnCheckedChangeListener { _, checked ->
+            // Reload the right text for the new mode so nothing is lost
+            val override = prefs.promptOverride(extraPromptPersona.name)
+            binding.extraPromptInput.setText(
+                if (checked) override.ifBlank { extraPromptPersona.systemPrompt }
+                else prefs.extraPrompt(extraPromptPersona.name)
+            )
+        }
+        binding.seekPersonaPitch.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.setPersonaPitchFactor(extraPromptPersona.name, 0.5f + p / 100f)
+        })
+        binding.seekPersonaRate.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.setPersonaRateFactor(extraPromptPersona.name, 0.5f + p / 100f)
+        })
     }
 
     private fun selectExtraPersona(persona: Persona) {
         extraPromptPersona = persona
-        binding.extraPromptInput.setText(prefs.extraPrompt(persona.name))
+        val override = prefs.promptOverride(persona.name)
+        binding.overridePromptSwitch.isChecked = override.isNotBlank()
+        binding.extraPromptInput.setText(
+            if (override.isNotBlank()) override else prefs.extraPrompt(persona.name)
+        )
+        binding.seekPersonaPitch.progress =
+            ((prefs.personaPitchFactor(persona.name) - 0.5f) * 100).toInt().coerceIn(0, 150)
+        binding.seekPersonaRate.progress =
+            ((prefs.personaRateFactor(persona.name) - 0.5f) * 100).toInt().coerceIn(0, 150)
         binding.extraPersonaStacy.alpha = if (persona == Persona.STACY) 1.0f else 0.6f
         binding.extraPersonaAlpha.alpha = if (persona == Persona.ALPHA) 1.0f else 0.6f
         binding.extraPersonaNexus.alpha = if (persona == Persona.NEXUS) 1.0f else 0.6f

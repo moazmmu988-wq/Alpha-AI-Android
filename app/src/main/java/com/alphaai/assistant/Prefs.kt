@@ -88,6 +88,27 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_WAKE_WORD, false)
         set(value) = sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
 
+    // ---- per-persona full prompt override (empty = built-in prompt) ----
+
+    fun promptOverride(personaName: String): String =
+        sp.getString(KEY_OVERRIDE_PREFIX + personaName, "") ?: ""
+
+    fun setPromptOverride(personaName: String, text: String) =
+        sp.edit().putString(KEY_OVERRIDE_PREFIX + personaName, text.trim()).apply()
+
+    /** Per-persona voice tuning multipliers (1.0 = persona default). */
+    fun personaPitchFactor(personaName: String): Float =
+        sp.getFloat(KEY_PITCH_PREFIX + personaName, 1.0f)
+
+    fun setPersonaPitchFactor(personaName: String, v: Float) =
+        sp.edit().putFloat(KEY_PITCH_PREFIX + personaName, v.coerceIn(0.5f, 2f)).apply()
+
+    fun personaRateFactor(personaName: String): Float =
+        sp.getFloat(KEY_RATE_PREFIX + personaName, 1.0f)
+
+    fun setPersonaRateFactor(personaName: String, v: Float) =
+        sp.edit().putFloat(KEY_RATE_PREFIX + personaName, v.coerceIn(0.5f, 2f)).apply()
+
     // ---- per-persona extra prompt (augments, never replaces, the persona) ----
 
     fun extraPrompt(personaName: String): String =
@@ -342,6 +363,9 @@ class Prefs(context: Context) {
         private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_EXTRA_PREFIX = "extra_prompt_"
+        private const val KEY_OVERRIDE_PREFIX = "prompt_override_"
+        private const val KEY_PITCH_PREFIX = "persona_pitch_"
+        private const val KEY_RATE_PREFIX = "persona_rate_"
         private const val KEY_PERMS_ASKED = "permissions_asked"
         private const val KEY_ACTIVE_MODEL = "active_model_id"
         private const val KEY_NEURAL_VOICE = "neural_voice_enabled"

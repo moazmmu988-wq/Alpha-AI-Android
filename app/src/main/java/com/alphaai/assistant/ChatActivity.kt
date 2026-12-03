@@ -105,6 +105,12 @@ class ChatActivity : AppCompatActivity() {
             prefs.addFavorite(persona.name, msg.isUser, msg.text)
             toast(if (isArabicUi()) "اتحفظت في المفضلة ⭐" else "Starred ⭐")
         }
+        adapter.onSpeak = { msg ->
+            VoiceManager.speak(
+                this, msg.text, persona,
+                persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
+            )
+        }
         adapter.onEditResend = { msg ->
             binding.messageInput.setText(msg.text)
             binding.messageInput.setSelection(msg.text.length)

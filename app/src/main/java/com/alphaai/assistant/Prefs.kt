@@ -57,6 +57,18 @@ class Prefs(context: Context) {
             ?: CloudProviders.GEMINI
         set(value) = sp.edit().putString(KEY_CLOUD_PROVIDER, value).apply()
 
+    /** Ids the provider itself listed for this key, newest discovery wins. */
+    var cloudModelsCache: String
+        get() = sp.getString(KEY_CLOUD_MODELS, "") ?: ""
+        set(value) = sp.edit()
+            .putString(KEY_CLOUD_MODELS, value)
+            .putLong(KEY_CLOUD_MODELS_AT, System.currentTimeMillis())
+            .apply()
+
+    /** When the cached list was fetched, so it is refreshed instead of trusted. */
+    val cloudModelsAt: Long
+        get() = sp.getLong(KEY_CLOUD_MODELS_AT, 0L)
+
     /** Model picked from the provider's live list; empty means its default. */
     var cloudModel: String
         get() = sp.getString(KEY_CLOUD_MODEL, "") ?: ""
@@ -537,6 +549,8 @@ class Prefs(context: Context) {
         private const val KEY_SELECTED_VOICE = "selected_voice_name"
         private const val KEY_UPDATE_CHECK_DAY = "update_check_day"
         private const val KEY_PENDING_DESTRUCTIVE = "pending_destructive"
+        private const val KEY_CLOUD_MODELS = "cloud_models_cache"
+        private const val KEY_CLOUD_MODELS_AT = "cloud_models_at"
 
         const val DEFAULT_API_BASE = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-4o-mini"

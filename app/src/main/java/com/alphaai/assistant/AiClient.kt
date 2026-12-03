@@ -103,37 +103,51 @@ class AiClient(private val prefs: Prefs) {
     }
 
     /**
-     * Which model names to try, in order: the configured one, then the
-     * lightest flash/lite model the provider itself lists, then a second
-     * alternative. Names come from the live list, so a retired model name
-     * cannot brick the app.
+     * The ids this key can actually use, lightest first.
+     *
+     * Fetched from the provider's own /models, cached for half a day so a chat
+     * message does not pay for a second request. A name that is not in this
+     * list is never sent: that is how "gemini-3.8-flash" answered 503 for days.
      */
-    suspend fun candidateModels(): List<String> {
-        val first = model()
+    suspend fun discoveredModels(force: Boolean = false): List<String> {
+        val cached = prefs.cloudModelsCache.split(',').filter { it.isNotBlank() }
+        val fresh = System.currentTimeMillis() - prefs.cloudModelsAt < 12 * 60 * 60 * 1000L
+        if (!force && cached.isNotEmpty() && fresh) return orderByWeight(cached)
         val live = runCatching { listModels() }.getOrDefault(emptyList())
-        val light = live.filter {
-            val id = it.lowercase()
-            (id.contains("flash") || id.contains("lite")) &&
-                !id.contains("image") && !id.contains("embedding")
+            .filter { it.isNotBlank() && !it.contains("embedding") && !it.contains("image") }
+        if (live.isNotEmpty()) prefs.cloudModelsCache = live.joinToString(",")
+        return orderByWeight(if (live.isNotEmpty()) live else cached)
+    }
+
+    /** lite first, then flash, then everything else - light models answer more. */
+    private fun orderByWeight(ids: List<String>): List<String> = ids.sortedBy { id ->
+        val n = id.lowercase()
+        when {
+            n.contains("lite") -> 0
+            n.contains("flash") -> 1
+            n.contains("pro") -> 3
+            else -> 2
         }
-        val lite = light.firstOrNull { it.lowercase().contains("lite") }
-        return (listOf(first) + listOfNotNull(lite) + light)
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(3)
+    }
+
+    /**
+     * Which model names to try, in order: the configured one when the provider
+     * still lists it, then the lightest ones. Names come from the live list.
+     */
+    suspend fun candidateModels(wanted: Int = 3): List<String> {
+        val known = discoveredModels()
+        val first = model()
+        val usable = if (known.isEmpty()) listOf(first) else known
+        if (known.isNotEmpty() && known.none { it == first }) {
+            // The configured name is gone: keep it only if nothing is known.
+            prefs.cloudModel = known.first()
+        }
+        val ordered = if (known.any { it == first }) listOf(first) + usable else usable
+        return ordered.filter { it.isNotBlank() }.distinct().take(wanted)
     }
 
     /** The lightest model the provider lists, for setup tests and first run. */
-    suspend fun lightModel(): String? {
-        val live = runCatching { listModels() }.getOrDefault(emptyList())
-        val light = live.filter {
-            val id = it.lowercase()
-            (id.contains("flash") || id.contains("lite")) &&
-                !id.contains("image") && !id.contains("embedding")
-        }
-        return light.firstOrNull { it.lowercase().contains("lite") }
-            ?: light.firstOrNull()
-    }
+    suspend fun lightModel(): String? = discoveredModels().firstOrNull()
 
     /**
      * One chat turn in the cloud. Never throws: every failure comes back as a
@@ -150,7 +164,7 @@ class AiClient(private val prefs: Prefs) {
         try {
             val messages = messagesFrom(systemPrompt, history)
             var last: Result = Result.Failed("", p.label, KIND_OTHER)
-            for (candidate in candidateModels()) {
+            for (candidate in candidateModels(wanted = 5)) {
                 val body = JSONObject()
                     .put("model", candidate)
                     .put("messages", messages)
@@ -191,7 +205,7 @@ class AiClient(private val prefs: Prefs) {
 
             var first: Raw = Raw(Result.Failed("", p.label, KIND_OTHER), emptyList(), JSONArray())
             var usedModel = model()
-            for (candidate in candidateModels()) {
+            for (candidate in candidateModels(wanted = 5)) {
                 val toolBody = JSONObject()
                     .put("model", candidate)
                     .put("messages", messages)

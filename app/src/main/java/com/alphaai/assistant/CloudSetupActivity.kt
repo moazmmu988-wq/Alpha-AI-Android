@@ -132,12 +132,16 @@ class CloudSetupActivity : AppCompatActivity() {
         lifecycleScope.launch {
             // First run: start from the lightest model the provider lists, so a
             // heavy default name is not what greets new people.
-            if (prefs.cloudModel.isBlank()) {
-                binding.resultText.visibility = View.VISIBLE
-                binding.resultText.text = "بجهز الموديل…"
-                runCatching { AiClient(prefs).lightModel() }
-                    .getOrNull()
-                    ?.let { prefs.cloudModel = it }
+            // Discover what this key can actually use, then start from the
+            // lightest model in that list. Never a name the provider did not
+            // give us - that is what kept answering 503.
+            binding.resultText.visibility = View.VISIBLE
+            binding.resultText.text = "بجهز الموديل…"
+            val setupClient = AiClient(prefs)
+            val ids = runCatching { setupClient.discoveredModels(force = true) }
+                .getOrDefault(emptyList())
+            if (ids.isNotEmpty() && (prefs.cloudModel.isBlank() || prefs.cloudModel !in ids)) {
+                prefs.cloudModel = ids.first()
             }
             var res = withTimeoutOrNull(60_000) {
                 withContext(Dispatchers.IO) {

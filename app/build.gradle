@@ -14,7 +14,7 @@ android {
         versionCode 6
         versionName "4.2"
 
-        // llama.cpp engine ships arm64-v8a native libs only
+        // The neural voice pack ships arm64-v8a native libs only
         ndk {
             abiFilters 'arm64-v8a'
         }
@@ -74,6 +74,4 @@ dependencies {
     implementation 'androidx.lifecycle:lifecycle-runtime-ktx:2.8.4'
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
-    // On-device llama.cpp inference (prebuilt AAR, arm64-v8a)
-    implementation 'dev.ffmpegkit-maintained:llama-android:0.1.1'
 }

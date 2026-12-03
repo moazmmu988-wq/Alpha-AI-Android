@@ -84,6 +84,7 @@ class AiClient(private val prefs: Prefs) {
             val request = Request.Builder()
                 .url(baseUrl() + "/chat/completions")
                 .header("Authorization", "Bearer $key")
+                .apply { if (p.id == CloudProviders.GEMINI) header("x-goog-api-key", key) }
                 .header("Content-Type", "application/json")
                 .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
                 .build()
@@ -205,6 +206,7 @@ class AiClient(private val prefs: Prefs) {
         val request = Request.Builder()
             .url(baseUrl() + "/chat/completions")
             .header("Authorization", "Bearer $key")
+            .apply { if (p.id == CloudProviders.GEMINI) header("x-goog-api-key", key) }
             .header("Content-Type", "application/json")
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
@@ -268,6 +270,9 @@ class AiClient(private val prefs: Prefs) {
             val request = Request.Builder()
                 .url(baseUrl() + "/models")
                 .header("Authorization", "Bearer $key")
+                .apply {
+                    if (provider().id == CloudProviders.GEMINI) header("x-goog-api-key", key)
+                }
                 .get()
                 .build()
             client.newCall(request).execute().use { response ->

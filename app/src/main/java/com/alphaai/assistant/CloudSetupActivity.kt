@@ -30,7 +30,11 @@ class CloudSetupActivity : AppCompatActivity() {
         setContentView(binding.root)
         prefs = Prefs(this)
 
+        val firstRun = intent.getBooleanExtra(EXTRA_FIRST_RUN, false)
+        // The gate: on a fresh install there is nothing behind this screen yet
+        binding.backButton.visibility = if (firstRun) View.GONE else View.VISIBLE
         binding.backButton.setOnClickListener { finish() }
+        if (firstRun) binding.saveKeyButton.text = "اختبر واحفظ وابدأ"
 
         val provider = CloudProviders.byId(prefs.cloudProvider)
         binding.providerName.text = provider.label
@@ -68,6 +72,9 @@ class CloudSetupActivity : AppCompatActivity() {
         }
 
         binding.saveKeyButton.setOnClickListener { saveAndTest() }
+        binding.guideButton.setOnClickListener {
+            startActivity(android.content.Intent(this, GuideActivity::class.java))
+        }
 
         // An existing key is never shown back - only whether one is stored
         binding.keyInput.hint = if (prefs.apiKey.isBlank()) "الصق المفتاح هنا"
@@ -121,12 +128,18 @@ class CloudSetupActivity : AppCompatActivity() {
         binding.testProgress.visibility = View.VISIBLE
 
         lifecycleScope.launch {
-            val res = withTimeoutOrNull(60_000) {
+            var res = withTimeoutOrNull(60_000) {
                 withContext(Dispatchers.IO) {
                     AiClient(prefs).chatDetailed(
                         emptyList(), "Reply with the single word: OK"
                     )
                 }
+            }
+            // A wrong model name is a setup problem, not a key problem: pick
+            // one the provider actually lists and try once more.
+            if (res is AiClient.Result.Failed && looksLikeModelError(res.detail)) {
+                binding.resultText.text = "بختبر موديل تاني من القائمة…"
+                res = withTimeoutOrNull(60_000) { recoverModel() } ?: res
             }
             binding.testProgress.visibility = View.GONE
             binding.saveKeyButton.isEnabled = true
@@ -140,25 +153,76 @@ class CloudSetupActivity : AppCompatActivity() {
                         error = false
                     )
                     binding.keyInput.hint = "فيه مفتاح متسجل - الصق واحد جديد لو عايز تغيّره"
+                    if (firstRun) openApp()
                 }
                 is AiClient.Result.NoKey -> show("مفيش مفتاح متسجل.", error = true)
                 is AiClient.Result.BadKey -> show(
-                    "المفتاح مرفوض (${res.detail}).\n" +
-                        "اتأكد إنك نسخته كامل، وإنه من نفس الحساب اللي عملته بيه.",
+                    "المفتاح غلط أو مش مقروء ❌\n" +
+                        "اتأكد إنك نسخته كامل من AI Studio، من غير مسافات. " +
+                        "لو لسه مش شغال، اعمل مفتاح جديد من نفس الصفحة.",
                     error = true
                 )
-                is AiClient.Result.RateLimited -> show(
-                    "المفتاح شغال، بس حد الطلبات المجانية خلص دلوقتي. " +
-                        "بيرجع بعد شوية أو بكرة - الرد هييجي من الموبايل لحد ما يرجع.",
-                    error = true
-                )
+                is AiClient.Result.RateLimited -> {
+                    // The key is fine - the shared free quota is spent. The
+                    // person still gets in; the app works again shortly.
+                    show(
+                        "المفتاح صح ✅ بس الحصة المجانية خلصت النهاردة ⏳\n" +
+                            "الحد اليومي خلص، وهيرجع لوحده بعد شوية أو بكرة الصبح.",
+                        error = false
+                    )
+                    if (firstRun) openApp()
+                }
                 is AiClient.Result.Failed -> show(
-                    "الطلب فشل: ${res.detail}\n" +
-                        "لو الرقم 404 يبقى اسم الموديل مش موجود - اختار موديل من \"اختار الموديل\".",
+                    if (isNetworkError(res.detail))
+                        "مفيش نت 📶\n" +
+                            "المفتاح متسجل، بس التطبيق مش قادر يوصل للسيرفر. شغّل الواي فاي " +
+                            "أو البيانات وجرب تاني."
+                    else
+                        "الطلب فشل: ${res.detail}\n" +
+                            "لو الرقم 404 يبقى اسم الموديل مش موجود - هنختار واحد تاني لوحده.",
                     error = true
                 )
             }
         }
+    }
+
+    /** 404 / "model not found": the configured model name does not exist. */
+    private fun looksLikeModelError(detail: String): Boolean {
+        val d = detail.lowercase()
+        return d.startsWith("404") || d.contains("not found") || d.contains("not_found") ||
+            (d.contains("model") && (d.contains("404") || d.contains("invalid")))
+    }
+
+    /** Asks the provider for its live list and retries with a real model. */
+    private suspend fun recoverModel(): AiClient.Result? = withContext(Dispatchers.IO) {
+        val client = AiClient(prefs)
+        val models = client.listModels()
+        val pick = models.firstOrNull { it.contains("flash", true) }
+            ?: models.firstOrNull()
+            ?: return@withContext null
+        prefs.cloudModel = pick
+        client.chatDetailed(emptyList(), "Reply with the single word: OK")
+    }
+
+    /** No internet looks like an exception name in the detail string. */
+    private fun isNetworkError(detail: String): Boolean {
+        val d = detail.lowercase()
+        return listOf(
+            "unknownhost", "unable to resolve", "timeout", "connect", "network", "ssl", "offline"
+        ).any { d.contains(it) }
+    }
+
+    /** First run: this screen is the only door into the app. */
+    private fun openApp() {
+        startActivity(
+            android.content.Intent(this, MainActivity::class.java)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
+        finish()
+    }
+
+    companion object {
+        const val EXTRA_FIRST_RUN = "first_run"
     }
 
     private fun show(message: String, error: Boolean) {

@@ -27,7 +27,16 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
         prefs = Prefs(this)
 
-        // First run: onboarding before anything else
+        // First run: no key, no app. This screen is the only door in, because
+        // the people installing this will not go looking for it later.
+        if (prefs.apiKey.isBlank()) {
+            startActivity(
+                Intent(this, CloudSetupActivity::class.java)
+                    .putExtra(CloudSetupActivity.EXTRA_FIRST_RUN, true)
+            )
+            finish()
+            return
+        }
         if (!prefs.onboardingDone) {
             startActivity(Intent(this, OnboardingActivity::class.java))
         }

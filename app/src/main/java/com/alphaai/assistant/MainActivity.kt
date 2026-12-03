@@ -41,9 +41,9 @@ class MainActivity : AppCompatActivity() {
             allPermissionsLauncher.launch(allRuntimePermissions())
         }
 
-        val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
+        val provider = CloudProviders.byId(prefs.cloudProvider)
         val labelFor: (Persona) -> String = { _ ->
-            "${recommended.displayName} · ${ModelCatalog.formatSize(recommended.totalBytes)} · ${recommended.ramLabel}"
+            "${provider.label} · ${prefs.effectiveCloudModel()}"
         }
 
         // Characters carousel
@@ -57,7 +57,7 @@ class MainActivity : AppCompatActivity() {
         // Hero buttons
         binding.startChatButton.setOnClickListener { openChat(defaultPersona()) }
         binding.downloadModelsButton.setOnClickListener {
-            startActivity(Intent(this, ModelsActivity::class.java))
+            startActivity(Intent(this, CloudSetupActivity::class.java))
         }
         binding.getInTouchButton.setOnClickListener {
             startActivity(Intent(this, MoreActivity::class.java))
@@ -72,7 +72,7 @@ class MainActivity : AppCompatActivity() {
         binding.navHome.setOnClickListener { /* already here */ }
         binding.navChat.setOnClickListener { openChat(defaultPersona()) }
         binding.navModels.setOnClickListener {
-            startActivity(Intent(this, ModelsActivity::class.java))
+            startActivity(Intent(this, CloudSetupActivity::class.java))
         }
         binding.navMore.setOnClickListener {
             startActivity(Intent(this, MoreActivity::class.java))
@@ -144,69 +144,28 @@ class MainActivity : AppCompatActivity() {
      */
     private fun showCrashReportIfAny() {
         val report = CrashLogger.pendingReport(this) ?: return
-        // Block the model that was loading/running when the process died.
-        // Only a leftover from a risky native operation earns a block -
-        // a download breadcrumb just means the user swiped the app away.
-        var degradedNote: String? = null
-        if (CrashLogger.breadcrumbIsNativeRisk(this)) {
-            CrashLogger.breadcrumbModelId(this)?.let { crashedId ->
-                val name = ModelCatalog.modelById(crashedId)?.displayName ?: crashedId
-                val kills = prefs.bumpKillCount(crashedId)
-                if (kills >= 3) {
-                    // Three kills is a pattern: stop loading it on this phone
-                    CrashLogger.blockModel(this, crashedId, "process died $kills times")
-                    val mm = ModelManager(this, prefs)
-                    val replacement = ModelCatalog.MODELS
-                        .filter { it.id != crashedId }
-                        .filter { mm.isDownloaded(it.id) }
-                        .filter { it.id !in CrashLogger.blockedModels(this) }
-                        .maxByOrNull { it.totalBytes }
-                    if (prefs.activeModelId == crashedId) prefs.activeModelId = replacement?.id
-                    degradedNote = "الموبايل قفل التطبيق 3 مرات وهو شغال على $name، فمنعته " +
-                        "عشان ميكراشش تاني. جرب موديل أخف من تاب Models."
-                } else {
-                    // First or second time: retry lighter, keep the model
-                    prefs.setModelDegraded(crashedId, true)
-                    degradedNote = "الموبايل قفل التطبيق آخر مرة وهو شغال على $name " +
-                        "(الرام قربت تخلص). هشغّله تاني بوضع موفر للذاكرة: context أصغر " +
-                        "وthreads أقل - أبطأ شوية بس مش هيقفل."
-                }
-            }
-        }
-        val short = if (report.length > 1600) report.take(1600) + "\n…" else report
+        // There is no on-device model any more, so nothing gets blocked here:
+        // the report is shown once with Copy/Share and that is all.
         androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle("Alpha AI قفل لوحده المرة اللي فاتت")
-            .setMessage(
-                (degradedNote ?: "التطبيق اتقفل بشكل غير متوقع آخر مرة.") +
-                    "\n\nابعت التقرير ده لو المشكلة اتكررت:\n\n" + short
-            )
-            .setPositiveButton("نسخ التقرير") { _, _ ->
-                val cm = getSystemService(Context.CLIPBOARD_SERVICE)
-                    as android.content.ClipboardManager
-                cm.setPrimaryClip(
-                    android.content.ClipData.newPlainText("Alpha AI crash report", report)
-                )
-                CrashLogger.clearReports(this)
-            }
-            .setNeutralButton("مشاركة") { _, _ ->
+            .setTitle("آخر مرة التطبيق اتقفل")
+            .setMessage(if (report.length > 1800) report.take(1800) + "\n…" else report)
+            .setPositiveButton("ابعته") { _, _ ->
                 runCatching {
                     startActivity(
                         Intent.createChooser(
                             Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
+                                putExtra(Intent.EXTRA_SUBJECT, "Alpha AI crash report")
                                 putExtra(Intent.EXTRA_TEXT, report)
-                            },
-                            "Alpha AI crash report"
+                            }, "Share crash report"
                         )
                     )
                 }
-                CrashLogger.clearReports(this)
             }
-            .setNegativeButton("تمام") { _, _ -> CrashLogger.clearReports(this) }
+            .setNegativeButton("امسحه") { _, _ -> CrashLogger.clearReports(this) }
             .show()
     }
 
-    /** Every runtime permission the app can use, batched into one request. */
     private fun allRuntimePermissions(): Array<String> {
         // Only what the app actually uses: the mic, the flashlight and
         // contacts lookup. Asking for SMS, calendar, location, storage and

@@ -475,18 +475,16 @@ class CommandProcessor(private val context: Context) {
 
     private fun activeModelStatus(ar: Boolean): String = runCatching {
         val prefs = Prefs(context)
-        val manager = ModelManager(context, prefs)
-        val model = manager.activeModel() ?: manager.anyDownloadedModel()
-        when {
-            model != null ->
-                if (ar) "النموذج الشغال: ${model.displayName} (${model.quant}) - بيرد من غير نت"
-                else "Active model: ${model.displayName} (${model.quant}) - answers offline"
-            prefs.apiKey.isNotBlank() ->
-                if (ar) "مفيش نموذج محلي - شغال بالـ cloud API" else "No local model - using the cloud API"
-            else ->
-                if (ar) "مفيش نموذج شغال - نزل واحد من تاب Models" else "No model yet - download one from the Models tab"
+        val provider = CloudProviders.byId(prefs.cloudProvider)
+        if (prefs.apiKey.isBlank()) {
+            if (ar) "مفيش مفتاح متسجل - حط مفتاح مجاني من تاب More"
+            else "No cloud key yet - add a free one in the More tab"
+        } else {
+            val model = prefs.effectiveCloudModel()
+            if (ar) "شغال على ${provider.label} · $model (محتاج نت)"
+            else "Running on ${provider.label} · $model (needs a connection)"
         }
-    }.getOrElse { if (ar) "مش قادر أشوف النموذج" else "Can't check the model" }
+    }.getOrElse { "Alpha AI" }
 
     private fun launchIntent(intent: Intent, ar: Boolean, arReply: String, enReply: String): Result =
         runCatching {
@@ -563,12 +561,9 @@ class CommandProcessor(private val context: Context) {
     private fun toggleBackground(on: Boolean, ar: Boolean): Result {
         val prefs = Prefs(context)
         return if (on) {
-            val hasBrain = ModelManager(context, prefs).activeModel() != null ||
-                ModelManager(context, prefs).anyDownloadedModel() != null ||
-                prefs.apiKey.isNotBlank()
-            if (!hasBrain) {
-                Result(true, if (ar) "نزل نموذج من تاب Models الأول عشان وضع الخلفية يشتغل"
-                else "Download a model from the Models tab first")
+            if (prefs.apiKey.isBlank()) {
+                Result(true, if (ar) "حط مفتاح السحابة الأول من تاب More عشان وضع الخلفية يشتغل"
+                else "Add your cloud key in the More tab first")
             } else {
                 prefs.backgroundListening = true
                 AssistantService.start(context)

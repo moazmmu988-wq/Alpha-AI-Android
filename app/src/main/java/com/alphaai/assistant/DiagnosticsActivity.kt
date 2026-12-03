@@ -49,7 +49,6 @@ class DiagnosticsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityDiagnosticsBinding
     private lateinit var prefs: Prefs
-    private lateinit var modelManager: ModelManager
 
     private val rows = mutableListOf<Check>()
     private var running = false
@@ -65,7 +64,6 @@ class DiagnosticsActivity : AppCompatActivity() {
         binding = ActivityDiagnosticsBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = Prefs(this)
-        modelManager = ModelManager(this, prefs)
 
         binding.backButton.setOnClickListener { finish() }
         binding.btnRerun.setOnClickListener { startAudit() }
@@ -99,7 +97,6 @@ class DiagnosticsActivity : AppCompatActivity() {
             add(micCheck())
             add(speechRecognizerCheck())
             add(ttsCheck())
-            add(foregroundServiceCheck())
             add(batteryOptimizationCheck())
             add(storageCheck())
             add(ramCheck())
@@ -107,12 +104,8 @@ class DiagnosticsActivity : AppCompatActivity() {
             add(keystoreCheck())
             add(memoryStoreCheck())
             add(crashLogCheck())
-            val model = modelCheck()
-            add(model)
             add(networkCheck())
             add(cloudCheck())
-            // The heavy one last: it loads the model and generates tokens.
-            if (model.status == PASS || model.status == WARN) add(inferenceCheck())
             finishAudit()
         }
     }
@@ -137,7 +130,6 @@ class DiagnosticsActivity : AppCompatActivity() {
         val version = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName
         }.getOrDefault("?")
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
         return Check(
             "الجهاز والتطبيق",
             INFO,
@@ -256,33 +248,6 @@ class DiagnosticsActivity : AppCompatActivity() {
         ) { openTtsSettings() }
     }
 
-    private suspend fun foregroundServiceCheck(): Check = withContext(Dispatchers.IO) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            !granted(Manifest.permission.POST_NOTIFICATIONS)
-        ) {
-            return@withContext Check(
-                "خدمة الخلفية", WARN,
-                "الإشعارات مرفوضة، والنظام ممكن يمنع أو يخفي خدمة الخلفية. " +
-                    "اسمح بالإشعارات الأول.",
-                "اسمح"
-            ) { permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
-        }
-        val ctx = this@DiagnosticsActivity
-        val started = runCatching {
-            ContextCompat.startForegroundService(
-                ctx, Intent(ctx, InferenceGuardService::class.java)
-            )
-            true
-        }.getOrDefault(false)
-        // Stop it again immediately: this was a liveness test, not a job.
-        Thread.sleep(400)
-        InferenceGuardService.stop(ctx)
-        if (started) Check("خدمة الخلفية", PASS, "بتشتغل ✅ (دي اللي بتحمي التوليد من القتل)")
-        else Check(
-            "خدمة الخلفية", FAIL,
-            "النظام رفض تشغيل الخدمة الأمامية - التوليد الطويل ممكن يتقتل."
-        )
-    }
 
     private fun batteryOptimizationCheck(): Check {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
@@ -309,15 +274,14 @@ class DiagnosticsActivity : AppCompatActivity() {
     }
 
     private fun storageCheck(): Check {
-        val free = modelManager.freeBytes()
+        val free = android.os.Environment.getDataDirectory().usableSpace
         return if (free > 1_500_000_000L) Check(
             "مساحة التخزين", PASS, "فاضي ${ModelCatalog.formatSize(free)} ✅"
         ) else Check(
             "مساحة التخزين", WARN,
-            "فاضي ${ModelCatalog.formatSize(free)} بس - مش كفاية لموديل 1.5B " +
-                "(محتاج ~1 جيجا).",
-            "افتح الموديلات"
-        ) { startActivity(Intent(this, ModelsActivity::class.java)) }
+            "فاضي ${ModelCatalog.formatSize(free)} بس - التطبيق محتاج مساحة " +
+                "للصوت والتحديثات."
+        )
     }
 
     private fun ramCheck(): Check {
@@ -326,8 +290,7 @@ class DiagnosticsActivity : AppCompatActivity() {
         am.getMemoryInfo(info)
         val total = ModelCatalog.formatSize(info.totalMem)
         val avail = ModelCatalog.formatSize(info.availMem)
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        val heavy = model != null && model.id != "m0"
+        val heavy = false
         return if (avail.isNotEmpty() && info.availMem > 900_000_000L) Check(
             "الرام", PASS, "فاضي $avail من $total ✅"
         ) else Check(
@@ -394,56 +357,6 @@ class DiagnosticsActivity : AppCompatActivity() {
         }
     }
 
-    private fun modelCheck(): Check {
-        val active = modelManager.activeModel()
-        val any = active ?: modelManager.anyDownloadedModel()
-        if (any == null) {
-            return Check(
-                "الموديل المحلي", FAIL,
-                "مفيش موديل متحمّل - الرد هيعتمد على الـAPI أو مش هيشتغل خالص.",
-                "نزّل موديل"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-        }
-        val file = modelManager.modelFile(any.id)
-        val exists = file.exists()
-        val sizeOk = exists && file.length() == any.totalBytes
-        val healthy = modelManager.isModelHealthy(any.id)
-        val blocked = CrashLogger.blockedModels(this).contains(any.id)
-        return when {
-            !exists -> Check(
-                "الموديل المحلي", FAIL,
-                "${any.displayName}: الملف مش موجود على الجهاز (اتمسح أو التحميل مكملش).",
-                "افتح الموديلات"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-            !sizeOk -> Check(
-                "الموديل المحلي", FAIL,
-                "${any.displayName}: حجم الملف ${ModelCatalog.formatSize(file.length())} " +
-                    "بدل ${ModelCatalog.formatSize(any.totalBytes)} - التحميل ناقص.",
-                "افتح الموديلات"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-            !healthy -> Check(
-                "الموديل المحلي", FAIL,
-                "${any.displayName}: الملف تالف (مش GGUF سليم). امسحه ونزّله تاني.",
-                "افتح الموديلات"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-            blocked -> Check(
-                "الموديل المحلي", WARN,
-                "${any.displayName}: موجود وسليم بس متوقف بعد أعطال متكررة. " +
-                    "شيله من الإيقاف من تاب More.",
-                "افتح الموديلات"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-            active == null -> Check(
-                "الموديل المحلي", WARN,
-                "${any.displayName} متحمّل بس مش متحدد كنشط.",
-                "اختاره"
-            ) { startActivity(Intent(this, ModelsActivity::class.java)) }
-            else -> Check(
-                "الموديل المحلي", PASS,
-                "${any.displayName} ${any.quant} · ${ModelCatalog.formatSize(file.length())} · " +
-                    "سليم ✅ · context ${any.contextSize}"
-            )
-        }
-    }
 
     private suspend fun networkCheck(): Check = withContext(Dispatchers.IO) {
         val reachable = runCatching {
@@ -517,37 +430,6 @@ class DiagnosticsActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun inferenceCheck(): Check = withContext(Dispatchers.IO) {
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-            ?: return@withContext Check("تشغيل النموذج", FAIL, "مفيش موديل")
-        val persona = runCatching { Persona.valueOf(prefs.defaultPersona) }
-            .getOrDefault(Persona.ALPHA)
-        val started = System.currentTimeMillis()
-        val reply = withTimeoutOrNull(180_000) {
-            runCatching {
-                AlphaEngine.chat(
-                    this@DiagnosticsActivity, modelManager, model,
-                    emptyList(), "قول أهلاً في كلمة واحدة", persona, prefs
-                )
-            }.getOrNull()
-        }
-        val secs = (System.currentTimeMillis() - started) / 1000
-        when {
-            reply == null -> Check(
-                "تشغيل النموذج", FAIL,
-                "الموديل مش بيرد (عدّى 3 دقايق أو حصل خطأ). جرّب موديل أصغر " +
-                    "أو شوف سجل الأعطال."
-            )
-            reply.spokenText.isBlank() -> Check(
-                "تشغيل النموذج", FAIL, "الموديل رد برد فاضي بعد ${secs}ث."
-            )
-            else -> Check(
-                "تشغيل النموذج", PASS,
-                "رد في ${secs}ث · ${String.format(Locale.US, "%.1f", reply.tokensPerSecond)} tok/s\n" +
-                    "الرد: ${reply.spokenText.take(80)}"
-            )
-        }
-    }
 
     // ---------- helpers ----------
 

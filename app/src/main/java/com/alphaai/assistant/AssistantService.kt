@@ -37,7 +37,6 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     private lateinit var prefs: Prefs
     private lateinit var commands: CommandProcessor
-    private lateinit var modelManager: ModelManager
 
     private var recognizer: SpeechRecognizer? = null
     private var active = false
@@ -80,7 +79,6 @@ class AssistantService : Service(), VoiceManager.Listener {
         instance = this
         prefs = Prefs(this)
         commands = CommandProcessor(this)
-        modelManager = ModelManager(this, prefs)
         VoiceManager.init(this)
         VoiceManager.listener = this
         createChannel()
@@ -100,10 +98,8 @@ class AssistantService : Service(), VoiceManager.Listener {
             stopSelf()
             return START_NOT_STICKY
         }
-        // Run only when there is a working brain: a downloaded on-device
-        // model or a cloud API key. No idle listening with nothing to answer.
-        val hasBrain = modelManager.activeModel() != null ||
-            modelManager.anyDownloadedModel() != null || prefs.apiKey.isNotBlank()
+        // Run only when there is a working brain: the cloud key.
+        val hasBrain = prefs.apiKey.isNotBlank()
         if (!hasBrain) {
             prefs.backgroundListening = false
             goForeground() // required after startForegroundService, then exit
@@ -293,13 +289,12 @@ class AssistantService : Service(), VoiceManager.Listener {
             speakAndResume(result.reply)
             return
         }
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        if (model == null) {
-            // No brain left (model deleted while listening): say so and stop
-            // the service instead of listening on for nothing.
+        if (prefs.apiKey.isBlank()) {
+            // Key removed while listening: say so and stop instead of
+            // listening on for nothing.
             stopAfterSpeech = true
             speakAndResume(
-                "مفيش نموذج شغال دلوقتي، فهقفل وضع الخلفية. نزل نموذج من تاب الموديلات وشغلني تاني."
+                "مفيش مفتاح متسجل دلوقتي، فهقفل وضع الخلفية. حط المفتاح من تاب More وشغلني تاني."
             )
             return
         }
@@ -307,16 +302,21 @@ class AssistantService : Service(), VoiceManager.Listener {
             .getOrDefault(Persona.KITTY)
         scope.launch(Dispatchers.Default) {
             val spoken = try {
-                val reply = AlphaEngine.chat(
-                    this@AssistantService, modelManager, model, emptyList(), text, persona, prefs
+                val cloud = AiClient(prefs).chatDetailed(
+                    emptyList(), AlphaEngine.buildSystemPrompt(persona, prefs, question = text)
                 )
+                val raw = (cloud as? AiClient.Result.Ok)?.text ?: throw IllegalStateException(
+                    "cloud unavailable"
+                )
+                val (cleaned, parsed) = AlphaEngine.parseActions(raw)
                 // Safety: destructive actions need a spoken yes first
-                val risky = reply.actions.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
-                val safe = reply.actions - risky.toSet()
+                val risky = parsed.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
+                val safe = parsed - risky.toSet()
                 if (safe.isNotEmpty()) {
                     AlphaEngine.executeActions(this@AssistantService, safe)
                 }
-                var spoken = reply.spokenText.ifBlank { "اتنفذ ✅" }
+                var spoken = AlphaEngine.sanitizeReply(cleaned, persona.displayName)
+                    .ifBlank { "اتنفذ ✅" }
                 if (risky.isNotEmpty()) {
                     pendingRisky = risky
                     val what = risky.joinToString(" و ") { a ->
@@ -331,7 +331,7 @@ class AssistantService : Service(), VoiceManager.Listener {
                 }
                 spoken
             } catch (e: Exception) {
-                "حصل خطأ في النموذج المحلي. جرب تاني."
+                "مش قادر أوصل للسحابة دلوقتي. جرب تاني."
             }
             launch(Dispatchers.Main) { speakAndResume(spoken) }
         }
@@ -357,13 +357,13 @@ class AssistantService : Service(), VoiceManager.Listener {
     private fun notifyNeedsModel() {
         val openIntent = PendingIntent.getActivity(
             this, 5,
-            Intent(this, ModelsActivity::class.java),
+            Intent(this, MoreActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val notification = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle("Background mode needs a model")
-            .setContentText("Download a model from the Models tab, then turn background mode on again.")
+            .setContentTitle("Background mode needs a key")
+            .setContentText("Add your cloud key in the More tab, then turn background mode on again.")
             .setAutoCancel(true)
             .setContentIntent(openIntent)
             .build()

@@ -624,10 +624,9 @@ class MoreActivity : AppCompatActivity() {
         binding.deleteAllModelsButton.setOnClickListener {
             val used = modelManager.storageUsedBytes()
             AlertDialog.Builder(this)
-                .setTitle("Delete all on-device models?")
-                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage (models + HD voice). Chats are kept; everything can be downloaded again.")
-                .setPositiveButton("Delete all") { _, _ ->
-                    LlmEngine.release()
+                .setTitle("Delete the downloaded voice pack?")
+                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage (the HD voice). Chats are kept; it can be downloaded again.")
+                .setPositiveButton("Delete") { _, _ ->
                     modelManager.deleteAllModels()
                     refreshStorageText()
                     Toast.makeText(this, "All models deleted", Toast.LENGTH_SHORT).show()

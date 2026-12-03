@@ -109,6 +109,8 @@ object AlphaEngine {
             }
             append(ACTION_GUIDE)
         }
+    }
+
     fun sanitizeReply(text: String, personaName: String): String {
         var out = text
         // Cut the reply where the model starts writing the next user turn
@@ -202,4 +204,5 @@ object AlphaEngine {
         CrashLogger.clearBreadcrumb(context)
         return if (result.handled) "✅ ${result.reply}"
         else "⚠️ ${result.reply.ifBlank { action.verb }}"
+    }
 }

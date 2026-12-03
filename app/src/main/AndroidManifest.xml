@@ -65,7 +65,13 @@
             android:exported="false" />
 
 
-        <!-- Quick Settings tile to toggle background listening -->
+        <!-- Downloads the voice pack in the background, with progress -->
+        <service
+            android:name=".DownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Quick Settings toggle for background listening -->
         <service
             android:name=".AlphaTileService"
             android:exported="true"

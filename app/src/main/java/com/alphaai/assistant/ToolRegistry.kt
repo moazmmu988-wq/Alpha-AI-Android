@@ -53,10 +53,11 @@ object ToolRegistry {
     private fun schema(required: List<String>, vararg props: Pair<String, JSONObject>): JSONObject {
         val properties = JSONObject()
         props.forEach { (key, value) -> properties.put(key, value) }
-        return JSONObject()
-            .put("type", "object")
-            .put("properties", properties)
-            .put("required", JSONArray(required))
+        val out = JSONObject().put("type", "object").put("properties", properties)
+        // An empty "required" array is rejected by some providers, and it says
+        // nothing anyway: only include it when there is something required.
+        if (required.isNotEmpty()) out.put("required", JSONArray(required))
+        return out
     }
 
     private val NO_ARGS = schema(emptyList())
@@ -69,6 +70,11 @@ object ToolRegistry {
             "open_app", "تفتح تطبيق على الموبايل",
             schema(listOf("app"), "app" to p("string", "اسم التطبيق زي whatsapp أو يوتيوب"))
         ) { "open $it" },
+
+        Tool(
+            "list_apps", "تجبلك قائمة التطبيقات المتثبتة على الموبايل",
+            NO_ARGS
+        ) { "قائمة التطبيقات" },
 
         Tool(
             "call_contact", "تعمل مكالمة لحد من جهات الاتصال",

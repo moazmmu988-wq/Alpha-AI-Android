@@ -263,6 +263,10 @@ class AiClient(private val prefs: Prefs) {
                     .put("temperature", 0.7)
                     .put("tools", tools)
                     .put("tool_choice", "auto")
+                AppLog.add(
+                    "api",
+                    "tools=${tools.length()} body=${toolBody.toString().length}b model=$candidate"
+                )
                 first = post(key, toolBody)
                 usedModel = candidate
                 // A provider whose model has no function calling answers 400.
@@ -272,11 +276,34 @@ class AiClient(private val prefs: Prefs) {
                 if (failure != null &&
                     (failure.kind == KIND_REQUEST || failure.detail.contains("tool", true))
                 ) {
-                    val plain = JSONObject()
+                    // The provider refused the body. Retry once without tools so
+                    // a plain answer is still possible, but say it in the log:
+                    // this path is why the assistant once claimed it had no tools.
+                    // Keep the tools. A rejected body is usually tool_choice or
+                    // one schema keyword, not the tools themselves, and a retry
+                    // without tools is why the assistant once answered "I have
+                    // no tools" to a phone request.
+                    AppLog.add(
+                        "api",
+                        "tools rejected (${failure.detail.take(120)}), retrying without tool_choice"
+                    )
+                    val noChoice = JSONObject()
                         .put("model", candidate)
                         .put("messages", messages)
                         .put("temperature", 0.7)
-                    first = post(key, plain)
+                        .put("tools", tools)
+                    first = post(key, noChoice)
+                    if ((first.result as? Result.Failed)?.kind == KIND_REQUEST) {
+                        // Last resort: no tools at all. The prompt tells the
+                        // model to fall back to a [[action]] line, which the
+                        // app still executes, so phone control survives.
+                        AppLog.add("api", "tools still rejected, plain fallback")
+                        val plain = JSONObject()
+                            .put("model", candidate)
+                            .put("messages", messages)
+                            .put("temperature", 0.7)
+                        first = post(key, plain)
+                    }
                 }
                 if (first.result is Result.Ok) break
                 val kind = (first.result as? Result.Failed)?.kind

@@ -141,6 +141,11 @@ class CommandProcessor(private val context: Context) {
             matches(text, "brightness down", "lower brightness", "وطي الإضاءة", "وطّي الاضاءة", "قلل الإضاءة", "قلل الاضاءة", "وطي الشاشة") ->
                 adjustBrightness(-1, ar)
 
+            matches(
+                text, "list apps", "installed apps", "what apps", "قائمة التطبيقات",
+                "التطبيقات المثبتة", "إيه التطبيقات", "ايه التطبيقات", "قولي التطبيقات"
+            ) -> Result(true, appList(ar))
+
             matches(text, "open settings", "phone settings", "افتح الإعدادات", "افتح الاعدادات", "إعدادات الموبايل", "اعدادات الموبايل", "الإعدادات") ->
                 launchIntent(
                     Intent(android.provider.Settings.ACTION_SETTINGS), ar,
@@ -644,6 +649,37 @@ class CommandProcessor(private val context: Context) {
             }
         } catch (e: Exception) {
             Result(true, if (ar) "مقدرتش أتحكم في الفلاش" else "Couldn't control the flashlight")
+        }
+    }
+
+    /**
+     * The launchable apps, by the name he would say. The model asks for this
+     * when it does not know what is installed, so it can then call open_app
+     * with a name that actually resolves.
+     */
+    private fun appList(ar: Boolean): String {
+        return try {
+            val pm = context.packageManager
+            val apps = if (Build.VERSION.SDK_INT >= 33) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(0)
+            }
+            val names = apps
+                .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                .map { pm.getApplicationLabel(it).toString() }
+                .distinct()
+                .sorted()
+                .take(40)
+            if (names.isEmpty()) {
+                if (ar) "مفيش تطبيقات ظاهرة أقدر أفتحها" else "No launchable apps found"
+            } else {
+                (if (ar) "التطبيقات المتاحة: " else "Apps: ") + names.joinToString("، ")
+            }
+        } catch (e: Throwable) {
+            AppLog.add("action", "app list failed: ${e.javaClass.simpleName}")
+            if (ar) "مقدرتش أجيب قائمة التطبيقات" else "Could not read the app list"
         }
     }
 

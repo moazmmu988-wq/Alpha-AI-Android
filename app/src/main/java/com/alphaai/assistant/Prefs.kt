@@ -11,7 +11,16 @@ class Prefs(context: Context) {
 
     var apiBase: String
         get() = sp.getString(KEY_API_BASE, DEFAULT_API_BASE) ?: DEFAULT_API_BASE
-        set(value) = sp.edit().putString(KEY_API_BASE, value.trim()).apply()
+        set(value) {
+            // An API key must never travel over plain HTTP. Localhost is the
+            // one exception (a server running on the phone itself).
+            val clean = value.trim().trimEnd('/')
+            val isLocal = clean.contains("localhost") || clean.contains("127.0.0.1") ||
+                clean.contains("10.0.2.2")
+            val safe = if (clean.startsWith("http://") && !isLocal)
+                "https://" + clean.removePrefix("http://") else clean
+            sp.edit().putString(KEY_API_BASE, safe).apply()
+        }
 
     /**
      * The API key is never stored in clear text: it is encrypted with an
@@ -294,6 +303,23 @@ class Prefs(context: Context) {
     var selectedVoiceName: String
         get() = sp.getString(KEY_SELECTED_VOICE, "") ?: ""
         set(value) = sp.edit().putString(KEY_SELECTED_VOICE, value).apply()
+
+    // ---- rolling digest of the conversation ----
+
+    fun digest(personaName: String): String =
+        sp.getString("digest_$personaName", "") ?: ""
+
+    /** Keeps the last [maxLines] digest lines, newest last. */
+    fun addDigestLine(personaName: String, line: String, maxLines: Int = 8) {
+        val clean = line.trim().replace("\n", " ")
+        if (clean.isEmpty()) return
+        val lines = (digest(personaName).lines().filter { it.isNotBlank() } + clean)
+            .takeLast(maxLines)
+        sp.edit().putString("digest_$personaName", lines.joinToString("\n")).apply()
+    }
+
+    fun clearDigest(personaName: String) =
+        sp.edit().remove("digest_$personaName").apply()
 
     // ---- favorite messages ----
 

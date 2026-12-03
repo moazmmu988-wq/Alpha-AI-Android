@@ -81,7 +81,8 @@ object AlphaEngine {
     private fun compactSystemPrompt(
         persona: Persona,
         prefs: Prefs,
-        withMemories: Boolean = true
+        withMemories: Boolean = true,
+        recall: List<String> = emptyList()
     ): String {
         val memories = if (withMemories) prefs.memories().take(6) else emptyList()
         return buildString {
@@ -101,6 +102,17 @@ object AlphaEngine {
                 append(memories.joinToString("، "))
                 append('\n')
             }
+            // Retrieved lines from his own memories, stars and past chats
+            if (recall.isNotEmpty()) {
+                append("معلومات من كلامه قبل كده (استخدمها لو ليها علاقة بسؤاله):\n")
+                recall.forEach { append("- ").append(it).append('\n') }
+            }
+            val digest = prefs.digest(persona.name)
+            if (digest.isNotBlank()) {
+                append("ملخص اللي اتكلمنا فيه: ")
+                append(digest.lines().filter { it.isNotBlank() }.takeLast(5).joinToString(" | "))
+                append('\n')
+            }
             append(COMPACT_ACTION_GUIDE)
         }
     }
@@ -109,10 +121,17 @@ object AlphaEngine {
     fun buildSystemPrompt(
         persona: Persona,
         prefs: Prefs,
-        compact: Boolean = false
+        compact: Boolean = false,
+        question: String = ""
     ): String {
         if (compact && prefs.promptOverride(persona.name).isBlank()) {
-            return compactSystemPrompt(persona, prefs, withMemories = !prefs.quickMode)
+            val recall = if (prefs.quickMode || question.isBlank()) emptyList()
+            else ContextRetriever.relevant(question, prefs)
+            return compactSystemPrompt(
+                persona, prefs,
+                withMemories = !prefs.quickMode,
+                recall = recall
+            )
         }
         val extra = prefs.extraPrompt(persona.name).trim()
         val memories = prefs.memories()
@@ -171,7 +190,7 @@ object AlphaEngine {
             if (quick) 2 else prefs.historyTurns,
             charBudget = if (quick) 400 else if (tiny) 700 else 3000
         )
-        val system = buildSystemPrompt(persona, prefs, compact = tiny)
+        val system = buildSystemPrompt(persona, prefs, compact = tiny, question = userText)
         // NOTE: no hard timeout here on purpose - cancelling the coroutine
         // would not stop the native llama.cpp call, and releasing the model
         // while it decodes is a use-after-free. The watchdog in background
@@ -204,6 +223,14 @@ object AlphaEngine {
         val (rawSpoken, actions) = parseActions(raw)
         val spoken = sanitizeReply(rawSpoken, persona.displayName)
         // Session stats
+        // Rolling digest: one short line per turn keeps multi-turn context
+        // alive without re-sending the whole conversation to a small model.
+        runCatching {
+            prefs.addDigestLine(
+                persona.name,
+                userText.take(70).replace("\n", " ") + " → " + spoken.take(70).replace("\n", " ")
+            )
+        }
         prefs.totalRepliesGenerated = prefs.totalRepliesGenerated + 1
         if (lastTokensPerSecond > 0f) {
             prefs.totalTokSec = prefs.totalTokSec + lastTokensPerSecond

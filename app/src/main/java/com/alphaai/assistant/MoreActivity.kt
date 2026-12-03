@@ -30,6 +30,12 @@ class MoreActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The API key lives on this screen: block screenshots and screen
+        // recording so the field cannot be captured by another app.
+        window.setFlags(
+            android.view.WindowManager.LayoutParams.FLAG_SECURE,
+            android.view.WindowManager.LayoutParams.FLAG_SECURE
+        )
         binding = ActivityMoreBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
@@ -266,6 +272,9 @@ class MoreActivity : AppCompatActivity() {
         binding.apiBaseInput.setText(prefs.apiBase)
         binding.apiKeyInput.setText(prefs.apiKey)
         binding.apiModelInput.setText(prefs.apiModel)
+        // Tapjacking: ignore touches while an overlay window is on top
+        binding.apiKeyInput.setFilterTouchesWhenObscured(true)
+        binding.saveApiButton.setFilterTouchesWhenObscured(true)
         binding.saveApiButton.setOnClickListener {
             prefs.apiBase = binding.apiBaseInput.text?.toString().orEmpty()
                 .ifBlank { Prefs.DEFAULT_API_BASE }

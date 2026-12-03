@@ -58,7 +58,12 @@ object CrashLogger {
                     append('\n')
                     append(Log.getStackTraceString(error))
                 }
-                File(context.filesDir, CRASH_FILE).writeText(text)
+                // Never let a key end up in a log file that can be shared
+                val scrubbed = text
+                    .replace(Regex("sk-[A-Za-z0-9_\\-]{8,}"), "sk-***")
+                    .replace(Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]{8,}"), "Bearer ***")
+                    .replace(Regex("(?i)(api[_-]?key=)[^&\\s\"]+"), "$1***")
+                File(context.filesDir, CRASH_FILE).writeText(scrubbed)
             }
             previous?.uncaughtException(thread, error)
         }

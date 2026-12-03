@@ -38,8 +38,9 @@ default-assistant role so it can be launched like a system assistant.
   into the APK.
 - **Generation settings** - max reply tokens, context size, CPU threads and
   temperature sliders in Settings.
-- **One-tap permissions** - on first launch the app asks for microphone,
-  contacts and camera access together.
+- **One-tap permissions** - on first launch the app asks for every runtime
+  permission it can use in one batch: microphone, camera, contacts, phone
+  calls, SMS, calendar, location, Bluetooth, notifications and media/storage.
 - **Alpha AI UI** - glassy light-blue home screen with stats, AI characters,
   skills and tech stack sections, plus a bottom bar with a center action
   button.

@@ -43,6 +43,31 @@ class AssistantService : Service(), VoiceManager.Listener {
     private var active = false
     private var waitingToResume = false
 
+    /** True from hearing a request until the spoken answer fully finishes:
+     *  the mic stays completely closed while the model thinks AND speaks. */
+    @Volatile
+    private var busy = false
+    private var stopAfterSpeech = false
+
+    /** Failsafe: never leave the mic closed forever if a callback is lost. */
+    private val busyWatchdog = Runnable {
+        if (busy) {
+            busy = false
+            if (active) scheduleRelisten(500)
+        }
+    }
+
+    private fun setBusy() {
+        busy = true
+        handler.removeCallbacks(busyWatchdog)
+        handler.postDelayed(busyWatchdog, 120_000)
+    }
+
+    private fun clearBusy() {
+        busy = false
+        handler.removeCallbacks(busyWatchdog)
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
@@ -64,6 +89,17 @@ class AssistantService : Service(), VoiceManager.Listener {
             != PackageManager.PERMISSION_GRANTED
         ) {
             prefs.backgroundListening = false
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        // Run only when there is a working brain: a downloaded on-device
+        // model or a cloud API key. No idle listening with nothing to answer.
+        val hasBrain = modelManager.activeModel() != null ||
+            modelManager.anyDownloadedModel() != null || prefs.apiKey.isNotBlank()
+        if (!hasBrain) {
+            prefs.backgroundListening = false
+            goForeground() // required after startForegroundService, then exit
+            notifyNeedsModel()
             stopSelf()
             return START_NOT_STICKY
         }
@@ -112,7 +148,7 @@ class AssistantService : Service(), VoiceManager.Listener {
     // ---------- listening loop ----------
 
     private fun startListening() {
-        if (!active || VoiceManager.isSpeaking()) return
+        if (!active || busy || VoiceManager.isSpeaking()) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             recognizer = it
@@ -166,7 +202,7 @@ class AssistantService : Service(), VoiceManager.Listener {
     }
 
     private fun scheduleRelisten(delayMs: Long) {
-        if (!active) return
+        if (!active || busy) return
         if (waitingToResume) return
         waitingToResume = true
         handler.postDelayed({
@@ -190,10 +226,14 @@ class AssistantService : Service(), VoiceManager.Listener {
             }
             text = rawText.substring(matched.length).trim()
             if (text.isEmpty()) {
+                setBusy()
                 speakAndResume("أمرني؟")
                 return
             }
         }
+        // Mic stays closed from here until the spoken answer finishes.
+        setBusy()
+        stopListening()
         val result = commands.process(text)
         if (result.handled && result.needsPermission == null) {
             speakAndResume(result.reply)
@@ -205,8 +245,11 @@ class AssistantService : Service(), VoiceManager.Listener {
         }
         val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
         if (model == null) {
+            // No brain left (model deleted while listening): say so and stop
+            // the service instead of listening on for nothing.
+            stopAfterSpeech = true
             speakAndResume(
-                "سمعتك، بس مفيش نموذج متنزل لسه. نزل نموذج من تاب الموديلات عشان أقدر أرد عليك."
+                "مفيش نموذج شغال دلوقتي، فهقفل وضع الخلفية. نزل نموذج من تاب الموديلات وشغلني تاني."
             )
             return
         }
@@ -229,6 +272,12 @@ class AssistantService : Service(), VoiceManager.Listener {
     }
 
     private fun speakAndResume(reply: String) {
+        if (reply.isBlank()) {
+            // VoiceManager never calls back for blank text - reopen the mic.
+            clearBusy()
+            if (stopAfterSpeech) stopSelf() else scheduleRelisten(400)
+            return
+        }
         val persona = runCatching { Persona.valueOf(prefs.backgroundPersona) }
             .getOrDefault(Persona.KITTY)
         stopListening()
@@ -238,6 +287,26 @@ class AssistantService : Service(), VoiceManager.Listener {
         )
     }
 
+    /** One-shot explanation when background mode starts with no model. */
+    private fun notifyNeedsModel() {
+        val openIntent = PendingIntent.getActivity(
+            this, 5,
+            Intent(this, ModelsActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("Background mode needs a model")
+            .setContentText("Download a model from the Models tab, then turn background mode on again.")
+            .setAutoCancel(true)
+            .setContentIntent(openIntent)
+            .build()
+        runCatching {
+            (getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager)
+                .notify(NOTIF_ID + 1, notification)
+        }
+    }
+
     // ---------- VoiceManager.Listener (pause mic while speaking) ----------
 
     override fun onSpeechStart() {
@@ -245,11 +314,17 @@ class AssistantService : Service(), VoiceManager.Listener {
     }
 
     override fun onSpeechDone() {
+        clearBusy()
+        if (stopAfterSpeech) {
+            stopSelf()
+            return
+        }
         scheduleRelisten(300)
     }
 
     override fun onDestroy() {
         active = false
+        clearBusy()
         prefs.backgroundListening = false
         VoiceManager.listener = null
         VoiceManager.stop()

@@ -319,7 +319,7 @@ class AiClient(private val prefs: Prefs) {
             JSONObject(body).optJSONObject("error")?.optString("message")
         }.getOrNull()
         val clean = (message ?: body)
-            .replace(Regex("[{}\[\]\"]"), " ")
+            .replace(Regex("[{}\\[\\]\\"]"), " ")
             .replace("\\n", " ")
             .replace(Regex("\\s+"), " ")
             .trim()

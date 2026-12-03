@@ -66,11 +66,24 @@ jobs:
             gh release create latest --repo "$GITHUB_REPOSITORY" \
               --title "Alpha AI $VERSION" --notes "Latest build: $VERSION"
           fi
-          # --clobber replaces the asset in place. Deleting it first left a
-          # window where the permanent link answered 404 - that is exactly
-          # what a person tapping the link during a build would see.
+          # Two copies on purpose:
+          # 1. a versioned name that never collides, so it is always fresh and
+          #    always downloadable - this is the one to hand to a person;
+          # 2. the stable name, so one link keeps working across builds.
+          # Replacing the stable name in place can be served stale for a few
+          # minutes by the CDN, which is why the versioned copy exists.
+          cp AlphaAI.apk "AlphaAI-$VERSION.apk"
+          gh release upload latest "AlphaAI-$VERSION.apk" \
+            --repo "$GITHUB_REPOSITORY" --clobber
           gh release upload latest AlphaAI.apk \
             --repo "$GITHUB_REPOSITORY" --clobber
+          # Keep the release tidy: only the two newest versioned copies stay.
+          gh release view latest --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[].name' | grep '^AlphaAI-v' | sort -V | head -n -2 \
+            | while read -r old; do
+                gh release delete-asset latest "$old" --repo "$GITHUB_REPOSITORY" --yes || true
+              done
+          echo "versioned asset: AlphaAI-$VERSION.apk"
           gh release edit latest --repo "$GITHUB_REPOSITORY" \
             --title "Alpha AI $VERSION" --notes "Latest build: $VERSION" \
             --target "$GITHUB_SHA"

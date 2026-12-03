@@ -526,6 +526,12 @@ class AssistantService : Service(), VoiceManager.Listener {
         prefs.backgroundListening = false
         VoiceManager.listener = null
         VoiceManager.stop()
+        // The raw capture owns the microphone directly: releasing it here is
+        // what stops the mic when the service is switched off, so a stopped
+        // service can never leave the mic open.
+        runCatching { RawAudio.stop() }
+        MicOwner.release("raw")
+        MicOwner.release("service")
         runCatching { recognizer?.destroy() }
         recognizer = null
         super.onDestroy()

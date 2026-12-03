@@ -685,11 +685,27 @@ class ChatActivity : AppCompatActivity() {
         val history = adapter.asTurns().dropLast(1)
         lifecycleScope.launch {
             startThinkingUi()
-            val res = aiClient.chatDetailed(history, AlphaEngine.buildSystemPrompt(persona, prefs))
+            // Function calling: the model asks for phone actions, the app runs
+            // them through the same command layer a typed sentence uses.
+            val risky = mutableListOf<AlphaEngine.Action>()
+            val res = aiClient.chatWithTools(
+                history,
+                AlphaEngine.buildToolPrompt(persona, prefs, text),
+                ToolRegistry.schema()
+            ) { calls ->
+                val confirmFirst = calls.filter { ToolRegistry.isDestructive(it.name) }
+                confirmFirst.forEach { call ->
+                    ToolRegistry.toAction(call.name, call.args)?.let { risky.add(it) }
+                }
+                calls.filterNot { ToolRegistry.isDestructive(it.name) }
+                    .map { ToolRegistry.run(this@ChatActivity, it.name, it.args) } +
+                    confirmFirst.map { "⏳ ${it.name} مستني تأكيدك" }
+            }
             stopThinkingUi()
             adapter.removeLastIfTyping()
             when (res) {
                 is AiClient.Result.Ok -> {
+                    res.outcomes.forEach { addAiMessage(it) }
                     val (rawSpoken, actions) = AlphaEngine.parseActions(res.text)
                     val spoken = AlphaEngine.sanitizeReply(rawSpoken, persona.displayName)
                     addAiMessageRevealed(
@@ -698,6 +714,7 @@ class ChatActivity : AppCompatActivity() {
                     )
                     speak(spoken)
                     buildFollowups(spoken)
+                    if (risky.isNotEmpty()) confirmThenExecute(risky)
                     if (actions.isNotEmpty()) confirmThenExecute(actions)
                     persistHistory()
                     scrollToBottom()

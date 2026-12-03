@@ -302,19 +302,31 @@ class AssistantService : Service(), VoiceManager.Listener {
             .getOrDefault(Persona.KITTY)
         scope.launch(Dispatchers.Default) {
             val spoken = try {
-                val cloud = AiClient(prefs).chatDetailed(
-                    emptyList(), AlphaEngine.buildSystemPrompt(persona, prefs, question = text)
-                )
-                val raw = (cloud as? AiClient.Result.Ok)?.text ?: throw IllegalStateException(
-                    "cloud unavailable"
-                )
-                val (cleaned, parsed) = AlphaEngine.parseActions(raw)
-                // Safety: destructive actions need a spoken yes first
-                val risky = parsed.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
-                val safe = parsed - risky.toSet()
-                if (safe.isNotEmpty()) {
-                    AlphaEngine.executeActions(this@AssistantService, safe)
+                val riskyActions = mutableListOf<AlphaEngine.Action>()
+                val cloud = AiClient(prefs).chatWithTools(
+                    emptyList(),
+                    AlphaEngine.buildToolPrompt(persona, prefs, text),
+                    ToolRegistry.schema()
+                ) { calls ->
+                    val confirmFirst = calls.filter { ToolRegistry.isDestructive(it.name) }
+                    confirmFirst.forEach { call ->
+                        ToolRegistry.toAction(call.name, call.args)?.let { riskyActions.add(it) }
+                    }
+                    calls.filterNot { ToolRegistry.isDestructive(it.name) }
+                        .map { ToolRegistry.run(this@AssistantService, it.name, it.args) } +
+                        confirmFirst.map { "⏳ ${it.name} مستني تأكيدك" }
                 }
+                val raw = (cloud as? AiClient.Result.Ok)?.text
+                    ?: throw IllegalStateException("cloud unavailable")
+                val (cleaned, parsed) = AlphaEngine.parseActions(raw)
+                // Text-tag fallback: providers without function calling still
+                // emit [[action]] tags, and those keep working.
+                val tagRisky = parsed.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
+                val tagSafe = parsed - tagRisky.toSet()
+                if (tagSafe.isNotEmpty()) {
+                    AlphaEngine.executeActions(this@AssistantService, tagSafe)
+                }
+                val risky = riskyActions + tagRisky
                 var spoken = AlphaEngine.sanitizeReply(cleaned, persona.displayName)
                     .ifBlank { "اتنفذ ✅" }
                 if (risky.isNotEmpty()) {
@@ -323,7 +335,10 @@ class AssistantService : Service(), VoiceManager.Listener {
                         when (a.verb) {
                             "call" -> "مكالمة ${a.arg}"
                             "whatsapp" -> "واتساب لـ ${a.arg}"
+                            "sms" -> "رسالة لـ ${a.arg}"
                             "lock" -> "قفل الموبايل"
+                            "power_menu" -> "قائمة الطاقة"
+                            "forget_all" -> "مسح الذاكرة"
                             else -> a.verb
                         }
                     }

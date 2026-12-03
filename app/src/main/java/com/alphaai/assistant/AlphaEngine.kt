@@ -111,6 +111,91 @@ object AlphaEngine {
         }
     }
 
+    /**
+     * The fixed prompt for the tool era.
+     *
+     * Identity first, then the persona as a tone only, then the one-line tool
+     * list, then the act / answer / confirm rule, then the Egyptian examples
+     * the model copies from. The examples are not decoration: without them a
+     * flash model answers "هصحيك 7" instead of calling set_alarm.
+     */
+    fun buildToolPrompt(
+        persona: Persona,
+        prefs: Prefs,
+        question: String = ""
+    ): String {
+        val memories = prefs.memories()
+        val override = prefs.promptOverride(persona.name)
+        val extra = prefs.extraPrompt(persona.name).trim()
+        val recall =
+            if (prefs.quickMode || question.isBlank()) emptyList()
+            else ContextRetriever.relevant(question, prefs)
+        return buildString {
+            if (override.isNotBlank()) {
+                append(override).append("\n\n")
+            } else {
+                append("انت ").append(persona.displayName)
+                    .append("، المساعد الذكي جوه تطبيق Alpha AI على موبايل المستخدم.\n")
+                append("شخصيتك (نبرة الكلام بس، مش صلاحيات): ").append(persona.role).append("\n")
+            }
+            append("\nاللغة: اتكلم بالعامية المصرية. لو المستخدم كتب إنجليزي رد إنجليزي.\n")
+            append("طول الرد: ")
+            append(
+                when (prefs.replyLength) {
+                    "short" -> "سطر واحد أو اتنين."
+                    "long" -> "اشرح بالتفصيل لما محتاج، بخطوات."
+                    else -> "سطر لثلاث سطور."
+                }
+            )
+            append("\n\n")
+            append(
+                "عندك أدوات بتتحكم في الموبايل. لما المستخدم يطلب حاجة منها، " +
+                    "استدعي الأداة بدل ما تقول إنك هتعملها. الأدوات المتاحة:\n"
+            )
+            append(ToolRegistry.promptList())
+            append("\n\nقواعد:\n")
+            append(
+                "1) المستخدم طلب فعل واضح على الموبايل (منبه، مؤقت، فتح تطبيق، " +
+                    "مكالمة، كشاف، صوت، سكرول...) فاستدعي الأداة. متقولش هعمل وتقف.\n"
+            )
+            append(
+                "2) سؤال أو كلام عادي (إيه رأيك، اشرحلي، عامل ايه) ف رد بالكلام " +
+                    "من غير أي أداة.\n"
+            )
+            append(
+                "3) المكالمة والرسالة والواتساب وقفل الشاشة وقائمة الطاقة ومسح الذاكرة " +
+                    "بتتنفذ بعد تأكيد المستخدم، فاستدعيها عادي والتطبيق هو اللي بيسأله.\n"
+            )
+            append(
+                "4) لو الطلب ناقص (وقت مش واضح، اسم مش موجود) اسأل سؤال واحد قصير " +
+                    "من غير أداة.\n"
+            )
+            append("5) أداة واحدة لكل طلب. مفيش أدوات مخترعة.\n")
+            append("6) بعد ما الأداة تتنفذ، قول جملة قصيرة باللي حصل. متكررش الأمر حرفيًا.\n")
+            append("\nأمثلة (كلام المستخدم ← الأداة):\n")
+            ToolRegistry.FEW_SHOTS.forEach { (phrase, tool) ->
+                append("- \"").append(phrase).append("\" ← ").append(tool).append('\n')
+            }
+            if (memories.isNotEmpty()) {
+                append("\nحاجات المستخدم طلب تفتكرها (استخدمها في الكلام، متقراهاش كقائمة):\n")
+                memories.take(20).forEach { append("- ").append(it).append('\n') }
+            }
+            if (recall.isNotEmpty()) {
+                append("\nمعلومات من كلامه قبل كده (لو ليها علاقة بسؤاله):\n")
+                recall.forEach { append("- ").append(it).append('\n') }
+            }
+            val digest = prefs.digest(persona.name)
+            if (digest.isNotBlank()) {
+                append("\nملخص اللي اتكلمنا فيه: ")
+                append(digest.lines().filter { it.isNotBlank() }.takeLast(5).joinToString(" | "))
+                append('\n')
+            }
+            if (extra.isNotEmpty()) {
+                append("\nتعليمات إضافية من المستخدم (نفذها من غير ما تغير هويتك): ").append(extra)
+            }
+        }
+    }
+
     fun sanitizeReply(text: String, personaName: String): String {
         var out = text
         // Cut the reply where the model starts writing the next user turn
@@ -154,7 +239,7 @@ object AlphaEngine {
     }
 
     /** Actions with real-world consequences: always need user confirmation. */
-    val DESTRUCTIVE_ACTIONS = setOf("call", "whatsapp", "lock")
+    val DESTRUCTIVE_ACTIONS = setOf("call", "whatsapp", "lock", "sms", "power_menu", "forget_all")
 
     /** True when the last reply was generated in battery-saver mode. */
     @Volatile
@@ -202,6 +287,9 @@ object AlphaEngine {
                 "lock" -> "lock the phone"
                 "scroll_down" -> "scroll down"
                 "scroll_up" -> "scroll up"
+                "sms" -> "ابعت رسالة ${action.arg}"
+                "power_menu" -> "power menu"
+                "forget_all" -> "انسى كل حاجة"
                 else -> action.verb
             }
         val result = commands.process(commandText)

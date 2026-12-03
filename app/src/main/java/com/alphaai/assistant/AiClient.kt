@@ -22,7 +22,12 @@ import java.util.concurrent.TimeUnit
 class AiClient(private val prefs: Prefs) {
 
     sealed class Result {
-        data class Ok(val text: String, val provider: String) : Result()
+        data class Ok(
+            val text: String,
+            val provider: String,
+            /** Status lines from any tool the model called on the way here. */
+            val outcomes: List<String> = emptyList()
+        ) : Result()
         /** 429: the free daily/minute quota is gone. */
         data class RateLimited(val retryAfterSec: Long?, val provider: String) : Result()
         /** No key saved yet - the app must show where to get one. */
@@ -34,6 +39,9 @@ class AiClient(private val prefs: Prefs) {
     }
 
     data class ChatTurn(val role: String, val content: String)
+
+    /** One function call the model asked for. */
+    data class ToolCall(val id: String, val name: String, val args: JSONObject)
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -103,6 +111,139 @@ class AiClient(private val prefs: Prefs) {
             }
         } catch (e: Exception) {
             Result.Failed(e.javaClass.simpleName, p.label)
+        }
+    }
+
+    /**
+     * One turn with tools: the model may call phone actions, the caller runs
+     * them, then the model writes the sentence the user actually hears.
+     *
+     * [onToolCalls] returns one short status line per call; those lines go
+     * back to the model and, when the second round fails, become the reply.
+     */
+    suspend fun chatWithTools(
+        history: List<ChatTurn>,
+        systemPrompt: String,
+        tools: JSONArray,
+        onToolCalls: suspend (List<ToolCall>) -> List<String>
+    ): Result = withContext(Dispatchers.IO) {
+        val p = provider()
+        val key = prefs.apiKey
+        if (key.isBlank()) return@withContext Result.NoKey(p.label, p.signupUrl)
+
+        try {
+            val messages = JSONArray()
+            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+            history.takeLast(14).forEach { turn ->
+                messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
+            }
+
+            val toolBody = JSONObject()
+                .put("model", model())
+                .put("messages", messages)
+                .put("temperature", 0.7)
+                .put("tools", tools)
+                .put("tool_choice", "auto")
+            var first = post(key, toolBody)
+            // A provider whose model has no function calling answers 400. The
+            // reply then comes from plain text and the [[action]] fallback.
+            val firstFailure = first.result as? Result.Failed
+            if (firstFailure != null &&
+                (firstFailure.detail.contains("tool", true) || firstFailure.detail.startsWith("400"))
+            ) {
+                val plain = JSONObject()
+                    .put("model", model())
+                    .put("messages", messages)
+                    .put("temperature", 0.7)
+                first = post(key, plain)
+            }
+            if (first.result !is Result.Ok) return@withContext first.result
+            if (first.calls.isEmpty()) return@withContext first.result
+
+            val outcomes = runCatching {
+                withContext(Dispatchers.Main) { onToolCalls(first.calls) }
+            }.getOrElse { first.calls.map { "⚠️ مقدرتش أنفذ ${it.name}" } }
+
+            // Second round: hand the results back so the model answers in
+            // words. No tools this time - it has to speak.
+            messages.put(
+                JSONObject()
+                    .put("role", "assistant")
+                    .put("content", (first.result as Result.Ok).text)
+                    .put("tool_calls", first.raw)
+            )
+            first.calls.forEachIndexed { index, call ->
+                messages.put(
+                    JSONObject()
+                        .put("role", "tool")
+                        .put("tool_call_id", call.id)
+                        .put("content", outcomes.getOrElse(index) { "تم" })
+                )
+            }
+            val second = post(
+                key,
+                JSONObject()
+                    .put("model", model())
+                    .put("messages", messages)
+                    .put("temperature", 0.7)
+            )
+            val spoken = (second.result as? Result.Ok)?.text.orEmpty()
+            Result.Ok(
+                spoken.ifBlank { outcomes.joinToString("\n").ifBlank { "اتنفذ ✅" } },
+                p.label,
+                outcomes
+            )
+        } catch (e: Exception) {
+            Result.Failed(e.javaClass.simpleName, p.label)
+        }
+    }
+
+    private class Raw(val result: Result, val calls: List<ToolCall>, val raw: JSONArray)
+
+    private fun post(key: String, bodyJson: JSONObject): Raw {
+        val p = provider()
+        val request = Request.Builder()
+            .url(baseUrl() + "/chat/completions")
+            .header("Authorization", "Bearer $key")
+            .header("Content-Type", "application/json")
+            .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { response ->
+            val text = response.body?.string().orEmpty()
+            when {
+                response.code == 429 -> return Raw(
+                    Result.RateLimited(response.header("Retry-After")?.toLongOrNull(), p.label),
+                    emptyList(), JSONArray()
+                )
+                response.code == 401 || response.code == 403 -> return Raw(
+                    Result.BadKey(p.label, "المفتاح مرفوض (${response.code}). اعمله تاني وحطه من جديد."),
+                    emptyList(), JSONArray()
+                )
+                !response.isSuccessful -> return Raw(
+                    Result.Failed("${response.code}: ${shortError(text)}", p.label), emptyList(), JSONArray()
+                )
+            }
+            val message = runCatching {
+                JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
+            }.getOrNull()
+            val content = message?.optString("content").orEmpty().trim()
+            val callsJson = message?.optJSONArray("tool_calls") ?: JSONArray()
+            val calls = buildList {
+                for (i in 0 until callsJson.length()) {
+                    val c = callsJson.optJSONObject(i) ?: continue
+                    val fn = c.optJSONObject("function") ?: continue
+                    val name = fn.optString("name")
+                    if (name.isBlank()) continue
+                    val args = runCatching {
+                        JSONObject(fn.optString("arguments").ifBlank { "{}" })
+                    }.getOrDefault(JSONObject())
+                    add(ToolCall(c.optString("id", "call_$i"), name, args))
+                }
+            }
+            if (content.isBlank() && calls.isEmpty()) {
+                return Raw(Result.Failed("رد فاضي", p.label), emptyList(), JSONArray())
+            }
+            return Raw(Result.Ok(content, p.label), calls, callsJson)
         }
     }
 

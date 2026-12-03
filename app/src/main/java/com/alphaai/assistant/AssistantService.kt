@@ -149,7 +149,7 @@ class AssistantService : Service(), VoiceManager.Listener {
             val delayMs = when (error) {
                 SpeechRecognizer.ERROR_NO_MATCH,
                 SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> 400L
-                SpeechRecognizer.ERROR_BUSY -> 1500L
+                SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> 1500L
                 SpeechRecognizer.ERROR_CLIENT -> 3000L
                 else -> 1200L
             }

@@ -169,7 +169,7 @@ object VoiceManager {
             .build()
         audioTrack = track
         track.setNotificationMarkerPosition(pcm.size)
-        track.setPlaybackMarkerPosition(object : AudioTrack.OnPlaybackPositionUpdateListener {
+        track.setPlaybackPositionUpdateListener(object : AudioTrack.OnPlaybackPositionUpdateListener {
             override fun onMarkerReached(track: AudioTrack?) {
                 speaking = false
                 notifyDone()

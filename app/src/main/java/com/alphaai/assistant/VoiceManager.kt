@@ -15,8 +15,10 @@ import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import java.io.File
 import java.util.Locale
 
@@ -272,12 +274,25 @@ object VoiceManager {
                 // The breadcrumb names it, so the next launch reports the cause
                 // instead of a mystery crash.
                 CrashLogger.breadcrumb(context, "voice: loading neural model")
-                val engine = neuralEngine(context)
-                CrashLogger.clearBreadcrumb(context)
-                val audio = withContext(Dispatchers.Default) {
-                    engine.generate(text = text, sid = 0, speed = speed)
+                // A native load must never block the UI, and must not hang
+                // the whole reply: 20 s and it counts as failed.
+                val engine = withTimeout(20_000) {
+                    withContext(Dispatchers.Default) { neuralEngine(context) }
                 }
-                playPcm(audio.samples, audio.sampleRate)
+                CrashLogger.clearBreadcrumb(context)
+                // Sentence by sentence: speech starts on the first sentence
+                // instead of waiting for the whole reply to be synthesized.
+                val chunks = splitForSpeech(text).ifEmpty { listOf(text) }
+                for (chunk in chunks) {
+                    if (!speaking) break
+                    val audio = withContext(Dispatchers.Default) {
+                        engine.generate(text = chunk, sid = 0, speed = speed)
+                    }
+                    if (!speaking) break
+                    playPcmAndWait(audio.samples, audio.sampleRate)
+                }
+                speaking = false
+                notifyDone()
             } catch (e: Throwable) {
                 neuralFailed = true
                 speaking = false
@@ -346,6 +361,58 @@ object VoiceManager {
         })
         track.write(pcm, 0, pcm.size)
         track.play()
+    }
+
+    /** Plays one sentence and returns when it has finished playing. */
+    private suspend fun playPcmAndWait(samples: FloatArray, sampleRate: Int) {
+        if (samples.isEmpty()) return
+        val pcm = ShortArray(samples.size) { i ->
+            (samples[i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+        }
+        val minBuffer = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build()
+            )
+            .setBufferSizeInBytes(maxOf(minBuffer, pcm.size * 2))
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        audioTrack = track
+        track.write(pcm, 0, pcm.size)
+        track.play()
+        // Wait for the audio to actually leave the buffer before the next
+        // sentence is synthesized, otherwise the sentences overlap.
+        val playMs = pcm.size * 1000L / sampleRate.coerceAtLeast(8000)
+        delay(playMs + 120)
+        runCatching { track.stop() }
+        runCatching { track.release() }
+        if (audioTrack === track) audioTrack = null
+    }
+
+    /** Installed Android TTS voices that can speak Arabic or English. */
+    fun androidVoiceNames(context: Context): List<Pair<String, String>> {
+        init(context)
+        val engine = tts ?: return emptyList()
+        if (!ttsReady) return emptyList()
+        return runCatching {
+            engine.voices.orEmpty()
+                .filter { it.locale.language == "ar" || it.locale.language == "en" }
+                .map { it.name to (it.locale.toLanguageTag() + " · " + it.name.substringAfterLast('/')) }
+                .distinctBy { it.first }
+                .sortedBy { it.second }
+        }.getOrDefault(emptyList())
     }
 
     // ---------- Android TTS (best installed voice) ----------

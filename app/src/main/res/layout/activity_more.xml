@@ -1451,6 +1451,22 @@
                     android:textSize="13sp"
                     android:text="تعريف التطبيق - كل رسالة خطأ معناها إيه" />
 
+                <Button
+                    android:id="@+id/voiceSettingsButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textSize="13sp"
+                    android:text="الصوت والاستماع - النبضات والاستماع المتواصل" />
+
+                <Button
+                    android:id="@+id/voiceHistoryButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textSize="13sp"
+                    android:text="سجل الصوت - كل اللي قلته والرد" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

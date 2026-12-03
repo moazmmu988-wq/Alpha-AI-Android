@@ -368,6 +368,60 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_SELECTED_VOICE, "") ?: ""
         set(value) = sp.edit().putString(KEY_SELECTED_VOICE, value).apply()
 
+    // ---- voice and listening ----
+
+    /** Silence before a spoken utterance is considered finished. */
+    var voiceSilenceMs: Int
+        get() = sp.getInt("voice_silence_ms", 1200)
+        set(value) = sp.edit().putInt("voice_silence_ms", value).apply()
+
+    /** Hands-free: keep listening after every reply. */
+    var handsFreeEnabled: Boolean
+        get() = sp.getBoolean("hands_free", false)
+        set(value) = sp.edit().putBoolean("hands_free", value).apply()
+
+    /** Listen for the wake word while idle. */
+    var wakeWordEnabled: Boolean
+        get() = sp.getBoolean("wake_word_on", false)
+        set(value) = sp.edit().putBoolean("wake_word_on", value).apply()
+
+    var wakeWord: String
+        get() = sp.getString("wake_word", "يا كيتي") ?: "يا كيتي"
+        set(value) = sp.edit().putString("wake_word", value).apply()
+
+    var voiceHaptics: Boolean
+        get() = sp.getBoolean("voice_haptics", true)
+        set(value) = sp.edit().putBoolean("voice_haptics", value).apply()
+
+    /** Duck other audio while listening instead of ignoring it. */
+    var duckOthers: Boolean
+        get() = sp.getBoolean("voice_duck", true)
+        set(value) = sp.edit().putBoolean("voice_duck", value).apply()
+
+    /** Switch recognition language per utterance (Arabic vs English). */
+    var autoLanguage: Boolean
+        get() = sp.getBoolean("voice_auto_lang", true)
+        set(value) = sp.edit().putBoolean("voice_auto_lang", value).apply()
+
+    /** Show words in the input field while he is still speaking. */
+    var showPartials: Boolean
+        get() = sp.getBoolean("voice_partials", true)
+        set(value) = sp.edit().putBoolean("voice_partials", value).apply()
+
+    /** Ignore the assistant's own voice coming back through the mic. */
+    var echoGuard: Boolean
+        get() = sp.getBoolean("voice_echo_guard", true)
+        set(value) = sp.edit().putBoolean("voice_echo_guard", value).apply()
+
+    var voiceBluetooth: Boolean
+        get() = sp.getBoolean("voice_bluetooth", true)
+        set(value) = sp.edit().putBoolean("voice_bluetooth", value).apply()
+
+    /** Utterance history as JSON, newest first, capped at 100 rows. */
+    var voiceHistoryJson: String
+        get() = sp.getString("voice_history", "[]") ?: "[]"
+        set(value) = sp.edit().putString("voice_history", value).apply()
+
     /** Answer length: "short", "normal", "long". */
     var replyLength: String
         get() = sp.getString("reply_length", "normal") ?: "normal"

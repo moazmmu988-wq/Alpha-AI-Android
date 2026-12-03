@@ -46,6 +46,16 @@ class ChatActivity : AppCompatActivity() {
     private var chatVoiceListener: VoiceManager.Listener? = null
     private var pendingPermission: String? = null
 
+    // ---- voice: hands-free, wake word, pulse ----
+    /** Keeps listening after every reply instead of one tap per question. */
+    private var handsFree = false
+    /** This pass is a passive wake-word pass, not a real question. */
+    private var wakeMode = false
+    private var wakeRestartAt = 0L
+    /** Language the last utterance was actually spoken in. */
+    private var lastLang = ""
+    private var lastVoiceTranscript = ""
+
     private val permissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             val permission = pendingPermission
@@ -91,6 +101,8 @@ class ChatActivity : AppCompatActivity() {
         VoiceManager.init(this)
         initSpeechRecognizer()
         updateTtsIcon()
+        handsFree = prefs.handsFreeEnabled
+        lastLang = prefs.voiceLanguage
 
         binding.ttsToggle.setOnClickListener {
             prefs.ttsEnabled = !prefs.ttsEnabled
@@ -165,6 +177,11 @@ class ChatActivity : AppCompatActivity() {
             }
             onMicClicked()
         }
+        // Long-press: hands-free on/off, so the mode is one gesture away
+        binding.micButton.setOnLongClickListener {
+            toggleHandsFree()
+            true
+        }
 
         binding.newChatButton.setOnClickListener {
             androidx.appcompat.app.AlertDialog.Builder(this)
@@ -194,10 +211,18 @@ class ChatActivity : AppCompatActivity() {
         chatVoiceListener = object : VoiceManager.Listener {
             override fun onSpeechStart() {
                 binding.personaStatus.text = if (isArabicUi()) "بتكلم… 🔊" else "Speaking… 🔊"
+                // Hands-free: keep the mic open while it talks, so talking over
+                // it can interrupt (barge-in). Echo guard raises the threshold.
+                if (handsFree && !listening) {
+                    binding.micButton.postDelayed({ if (handsFree && !listening) startListening() }, 400)
+                }
             }
 
             override fun onSpeechDone() {
                 refreshModelStatus()
+                if (handsFree) {
+                    binding.micButton.postDelayed({ if (handsFree && !listening) startListening() }, 350)
+                }
             }
         }
         VoiceManager.listener = chatVoiceListener
@@ -214,6 +239,13 @@ class ChatActivity : AppCompatActivity() {
         }
         buildSuggestions()
 
+        // Came from the voice history "send it again" button
+        intent?.getStringExtra("utterance")?.let { said ->
+            if (said.isNotBlank()) {
+                binding.messageInput.post { handleUserText(said, isRetry = false, fromVoice = true) }
+            }
+        }
+
         if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
         }
@@ -223,6 +255,10 @@ class ChatActivity : AppCompatActivity() {
         super.onResume()
         refreshModelStatus()
         refreshAccessibilityBanner()
+        handsFree = prefs.handsFreeEnabled
+        if (prefs.wakeWordEnabled && !handsFree && !listening) {
+            startListening(wake = true)
+        }
     }
 
     /**
@@ -520,12 +556,28 @@ class ChatActivity : AppCompatActivity() {
                 override fun onReadyForSpeech(params: Bundle?) {
                     binding.micButton.alpha = 1.0f
                     binding.messageInput.hint = getString(R.string.listening)
+                    VoiceSession.listening = true
+                    updatePulse(0f)
                 }
 
                 override fun onResults(results: Bundle?) {
                     val matches = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
+                    VoiceSession.stopSilenceWatch()
+                    if (wakeMode) {
+                        if (checkWakePhrase(text)) {
+                            wakeMode = false
+                            enterHandsFree(fromWake = true)
+                        } else {
+                            restartWakeListening()
+                        }
+                        return
+                    }
+                    if (text.isNotBlank()) {
+                        lastVoiceTranscript = text
+                        lastLang = VoiceSession.languageFor(text, prefs.voiceLanguage)
+                    }
                     if (continuousDictation && listening) {
                         // Keep listening: append the segment, start the next one
                         if (text.isNotEmpty()) {
@@ -545,27 +597,70 @@ class ChatActivity : AppCompatActivity() {
                 }
 
                 override fun onError(error: Int) {
-                    if (continuousDictation && listening &&
-                        (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
-                    ) {
+                    VoiceSession.stopSilenceWatch()
+                    val silent = error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    if (wakeMode) {
+                        // A wake pass that heard nothing is normal, not an error
+                        stopListeningUi()
+                        restartWakeListening()
+                        return
+                    }
+                    if (continuousDictation && listening && silent) {
                         // Silence does not end continuous dictation
                         binding.messageInput.postDelayed({ startListening() }, 400)
                         return
                     }
                     stopListeningUi()
-                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
-                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
-                    ) {
-                        toast(if (isArabicUi()) "مسمعتش حاجة، جرّب تاني" else "I didn't catch that, try again")
+                    if (silent) {
+                        // Keep whatever the partial pass already produced, so a
+                        // failed transcription is one tap away from a retry.
+                        val partial = binding.messageInput.text?.toString().orEmpty()
+                        toast(
+                            if (partial.isNotBlank()) {
+                                if (isArabicUi()) "مسمعتش آخر جزء. الكلام اللي ظهر سايبه في الخانة."
+                                else "I missed the end. The text I heard is still in the box."
+                            } else {
+                                if (isArabicUi()) "مسمعتش حاجة، دوس الميك وجرب تاني" else "I didn't catch that, tap the mic again"
+                            }
+                        )
+                    } else {
+                        toast(if (isArabicUi()) "التعرف الصوتي وقع. جرّب تاني." else "Speech recognition failed. Try again.")
+                    }
+                    if (handsFree) {
+                        binding.micButton.postDelayed({ if (handsFree && !listening) startListening() }, 900)
                     }
                 }
 
-                override fun onEndOfSpeech() = stopListeningUi()
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onEndOfSpeech() {
+                    VoiceSession.stopSilenceWatch()
+                    stopListeningUi()
+                }
+
+                override fun onBeginningOfSpeech() {
+                    VoiceSession.onSpeechActivity(prefs.voiceSilenceMs) { endUtterance() }
+                    VoiceSession.tick(this@ChatActivity, 16)
+                }
+
+                override fun onRmsChanged(rmsdB: Float) {
+                    val level = VoiceSession.levelFromRms(rmsdB)
+                    VoiceSession.level = level
+                    updatePulse(level)
+                    if (level >= VoiceSession.SPEECH_LEVEL) {
+                        // Voice activity, not a fixed timer: the silence
+                        // watchdog restarts on every sign of speech.
+                        VoiceSession.onSpeechActivity(prefs.voiceSilenceMs) { endUtterance() }
+                    }
+                    // Barge-in: a clearly louder voice stops the reply at once.
+                    if (VoiceManager.isSpeaking() && level >= VoiceSession.BARGE_IN_LEVEL) {
+                        VoiceManager.stop()
+                        VoiceSession.tick(this@ChatActivity, 20)
+                    }
+                }
+
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onPartialResults(partialResults: Bundle?) {
+                    if (!prefs.showPartials) return
                     // Live dictation: show the partial text in the input field
                     val partial = partialResults
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -595,30 +690,133 @@ class ChatActivity : AppCompatActivity() {
         startListening()
     }
 
-    private fun startListening() {
+    private fun startListening(wake: Boolean = false) {
         val recognizer = speechRecognizer ?: run {
             toast(if (isArabicUi()) "التعرف الصوتي مش متاح على الجهاز ده" else "Speech recognition is not available on this device")
             return
         }
+        wakeMode = wake
+        val lang = if (prefs.autoLanguage && lastLang.isNotBlank()) lastLang else prefs.voiceLanguage
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(
                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
             )
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.voiceLanguage)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, lang)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            if (prefs.autoLanguage) {
+                putExtra(
+                    RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES,
+                    arrayListOf("ar-EG", "en-US")
+                )
+            }
         }
         listening = true
-        recognizer.startListening(intent)
+        VoiceSession.listening = true
+        runCatching { recognizer.startListening(intent) }
         binding.micButton.alpha = 1.0f
         binding.messageInput.hint = getString(R.string.listening)
+        VoiceSession.focusForListening(this, prefs.duckOthers)
+        // Waiting for speech to start gets a longer window than silence in the
+        // middle of a sentence; both restart on every sign of voice activity.
+        VoiceSession.onSpeechActivity(prefs.voiceSilenceMs + 2500) { endUtterance() }
+        if (!wake) VoiceSession.tick(this, 14)
+        updatePulse(0f)
+    }
+
+    /** The silence watchdog fired: let the recognizer finish this pass. */
+    private fun endUtterance() {
+        if (!listening) return
+        VoiceSession.stopSilenceWatch()
+        runCatching { speechRecognizer?.stopListening() }
     }
 
     private fun stopListeningUi() {
         listening = false
+        wakeMode = false
+        VoiceSession.listening = false
+        VoiceSession.stopSilenceWatch()
+        VoiceSession.abandonFocus(this)
         binding.micButton.alpha = 0.85f
         binding.messageInput.hint = getString(R.string.type_message)
+        updatePulse(0f)
     }
+
+    /** The pulse: real input amplitude, never a looping decoration. */
+    private fun updatePulse(level: Float) {
+        val view = binding.micPulse
+        if (!VoiceSession.listening) {
+            view.visibility = android.view.View.GONE
+            view.alpha = 0f
+            return
+        }
+        view.visibility = android.view.View.VISIBLE
+        val scale = 1f + level * 0.55f
+        view.scaleX = scale
+        view.scaleY = scale
+        view.alpha = 0.15f + level * 0.6f
+    }
+
+    private fun toggleHandsFree() {
+        handsFree = !handsFree
+        prefs.handsFreeEnabled = handsFree
+        VoiceSession.tick(this, 22)
+        if (handsFree) {
+            toast(
+                if (isArabicUi()) "الاستماع المتواصل شغال. اتكلم عادي، ولو قاطعته بيقف. اقفله بالضغط المطول تاني."
+                else "Hands-free on. Talk normally; talking over it stops it. Long-press again to stop."
+            )
+            if (!listening) startListening()
+        } else {
+            toast(if (isArabicUi()) "الاستماع المتواصل اتقفل." else "Hands-free off.")
+            runCatching { speechRecognizer?.stopListening() }
+            stopListeningUi()
+        }
+    }
+
+    private fun enterHandsFree(fromWake: Boolean) {
+        handsFree = true
+        prefs.handsFreeEnabled = true
+        VoiceSession.tick(this, 26)
+        if (fromWake) {
+            toast(if (isArabicUi()) "تحت أمرك 👋" else "Listening 👋")
+            VoiceManager.speak(this, "تحت أمرك", persona, 1.0f, 1.0f)
+        }
+        startListening()
+    }
+
+    /** True when the wake phrase is in what he just said. */
+    private fun checkWakePhrase(text: String): Boolean {
+        if (text.isBlank()) return false
+        val said = normalizeAr(text)
+        val phrase = normalizeAr(prefs.wakeWord.ifBlank { "يا كيتي" })
+        if (phrase.isNotBlank() && said.contains(phrase)) return true
+        // The recognizer drops the vocative "يا" most of the time
+        val core = phrase.replace("يا", "").trim()
+        return core.length >= 3 && said.contains(core)
+    }
+
+    private fun restartWakeListening() {
+        if (!prefs.wakeWordEnabled || handsFree) return
+        val now = System.currentTimeMillis()
+        if (now - wakeRestartAt < 800) return
+        wakeRestartAt = now
+        binding.micButton.postDelayed({
+            if (prefs.wakeWordEnabled && !handsFree && !listening) startListening(wake = true)
+        }, 600)
+    }
+
+    private fun normalizeAr(input: String): String = input
+        .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
+        .replace('أ', 'ا')
+        .replace('إ', 'ا')
+        .replace('آ', 'ا')
+        .replace('ة', 'ه')
+        .replace('ى', 'ي')
+        .replace(Regex("\\s+"), " ")
+        .trim()
 
     private fun updateTtsIcon() {
         binding.ttsToggle.setImageResource(
@@ -750,6 +948,9 @@ class ChatActivity : AppCompatActivity() {
                         source = "☁️ ${res.provider}"
                     )
                     speak(spoken)
+                    if (lastInputWasVoice) {
+                        VoiceSession.record(this, lastUserText.orEmpty(), spoken)
+                    }
                     buildFollowups(spoken)
                     if (risky.isNotEmpty()) confirmThenExecute(risky)
                     if (actions.isNotEmpty()) confirmThenExecute(actions)
@@ -859,6 +1060,8 @@ class ChatActivity : AppCompatActivity() {
         if (!prefs.ttsEnabled) return
         // Setting: typed questions can get silent answers
         if (!prefs.speakTypedReplies && !lastInputWasVoice) return
+        VoiceSession.focusForSpeech(this)
+        if (prefs.voiceBluetooth) VoiceSession.routeToBluetooth(this, true)
         VoiceManager.speak(
             this, text, persona,
             persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
@@ -1111,7 +1314,17 @@ class ChatActivity : AppCompatActivity() {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
     }
 
+    override fun onNewIntent(intent: Intent?) {
+        super.onNewIntent(intent)
+        intent?.getStringExtra("utterance")?.let { said ->
+            if (said.isNotBlank()) handleUserText(said, isRetry = false, fromVoice = true)
+        }
+    }
+
     override fun onDestroy() {
+        VoiceSession.stopSilenceWatch()
+        VoiceSession.abandonFocus(this)
+        if (prefs.voiceBluetooth) VoiceSession.routeToBluetooth(this, false)
         speechRecognizer?.destroy()
         if (VoiceManager.listener === chatVoiceListener) {
             // Hand the speech listener back to background mode when it is on,

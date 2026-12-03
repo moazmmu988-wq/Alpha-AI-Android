@@ -187,6 +187,16 @@
                 android:textColorHint="@color/text_secondary"
                 android:textSize="15sp" />
 
+            <ImageView
+                android:id="@+id/micPulse"
+                android:layout_width="42dp"
+                android:layout_height="42dp"
+                android:layout_marginEnd="-42dp"
+                android:alpha="0"
+                android:background="@drawable/bg_mic_pulse"
+                android:visibility="gone"
+                android:contentDescription="pulse" />
+
             <ImageButton
                 android:id="@+id/micButton"
                 android:layout_width="42dp"

@@ -857,6 +857,14 @@ class MoreActivity : AppCompatActivity() {
                 .show()
         }
 
+        binding.voiceSettingsButton.setOnClickListener {
+            startActivity(Intent(this, VoiceSettingsActivity::class.java))
+        }
+
+        binding.voiceHistoryButton.setOnClickListener {
+            startActivity(Intent(this, VoiceHistoryActivity::class.java))
+        }
+
         // Update check: queries the GitHub releases API, one-tap in-app update
         binding.checkUpdateButton.setOnClickListener { checkForUpdate(manual = true) }
 

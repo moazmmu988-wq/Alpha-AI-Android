@@ -61,7 +61,7 @@ object AppGridSheet {
         }
         val search = EditText(activity).apply {
             hint = "دوّر على تطبيق…"
-            singleLine = true
+            isSingleLine = true
             textSize = 15f
         }
         val grid = RecyclerView(activity).apply {

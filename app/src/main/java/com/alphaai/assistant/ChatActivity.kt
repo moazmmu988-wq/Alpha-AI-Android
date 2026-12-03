@@ -220,6 +220,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         binding.messageInput.postDelayed({ maybeOfferModelDownload() }, 600)
+        binding.messageInput.postDelayed({ maybeSuggestBiggerModel() }, 1800)
         observeDownloads()
     }
 
@@ -465,6 +466,31 @@ class ChatActivity : AppCompatActivity() {
     }
 
     // ---------- model download (via background service) ----------
+
+    /**
+     * The 0.5B model runs, but its Egyptian Arabic is weak. Say so once and
+     * offer the 1.5B, the smallest model that actually sounds right.
+     */
+    private fun maybeSuggestBiggerModel() {
+        if (prefs.tinyModelHintShown) return
+        val active = modelManager.activeModel() ?: return
+        if (active.totalBytes > 600_000_000L) return
+        prefs.tinyModelHintShown = true
+        AlertDialog.Builder(this)
+            .setTitle("ملاحظة على جودة الردود 💡")
+            .setMessage(
+                "الموديل الحالي (${active.displayName}) بيشتغل على أي موبايل، بس حجمه صغير " +
+                    "فردهوده بالعربي المصري بتكون ضعيفة وساعات يرد إنجليزي.\n\n" +
+                    "موديل Qwen2.5 1.5B (895MB) هو أصغر موديل بيرد عربي مصري كويس، " +
+                    "وموبايلك 6 جيجا يشيله عادي. تحب تنزّله؟"
+            )
+            .setPositiveButton("نزّل 1.5B") { _, _ ->
+                DownloadService.start(this, "m1")
+                showDownloadProgressDialog("m1")
+            }
+            .setNegativeButton("مش دلوقتي", null)
+            .show()
+    }
 
     private fun maybeOfferModelDownload() {
         if (askedAboutModel) return
@@ -826,6 +852,9 @@ class ChatActivity : AppCompatActivity() {
                     )
                     .setPositiveButton("حمله برضه") { _, _ ->
                         prefs.forceHeavyModel = true
+                        // Remembered forever for this model - no repeat warning
+                        modelManager.activeModel()?.let { prefs.setRamOverride(it.id, true) }
+                        modelManager.anyDownloadedModel()?.let { prefs.setRamOverride(it.id, true) }
                         lastUserText?.let { handleUserText(it, isRetry = true, fromVoice = lastInputWasVoice) }
                     }
                     .setNegativeButton("لأ", null)

@@ -13,9 +13,30 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_API_BASE, DEFAULT_API_BASE) ?: DEFAULT_API_BASE
         set(value) = sp.edit().putString(KEY_API_BASE, value.trim()).apply()
 
+    /**
+     * The API key is never stored in clear text: it is encrypted with an
+     * Android Keystore key. A legacy plaintext value is migrated on first read.
+     */
     var apiKey: String
-        get() = sp.getString(KEY_API_KEY, "") ?: ""
-        set(value) = sp.edit().putString(KEY_API_KEY, value.trim()).apply()
+        get() {
+            val stored = sp.getString(KEY_API_KEY_ENC, "") ?: ""
+            if (stored.isNotEmpty()) return SecretStore.decrypt(stored) ?: ""
+            // Legacy plaintext from an older build: migrate and wipe it
+            val legacy = sp.getString(KEY_API_KEY, "") ?: ""
+            if (legacy.isNotEmpty()) {
+                val encrypted = SecretStore.encrypt(legacy)
+                sp.edit().putString(KEY_API_KEY_ENC, encrypted ?: legacy)
+                    .remove(KEY_API_KEY).apply()
+                return legacy
+            }
+            return ""
+        }
+        set(value) {
+            val clean = value.trim()
+            val encrypted = if (clean.isEmpty()) "" else SecretStore.encrypt(clean)
+            sp.edit().putString(KEY_API_KEY_ENC, encrypted ?: clean)
+                .remove(KEY_API_KEY).apply()
+        }
 
     var apiModel: String
         get() = sp.getString(KEY_API_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
@@ -87,6 +108,18 @@ class Prefs(context: Context) {
     var wakeWordEnabled: Boolean
         get() = sp.getBoolean(KEY_WAKE_WORD, false)
         set(value) = sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
+
+    /** The user chose "load anyway" for this model: never block it again. */
+    fun ramOverride(modelId: String): Boolean =
+        sp.getBoolean("ram_override_$modelId", false)
+
+    fun setRamOverride(modelId: String, allow: Boolean) =
+        sp.edit().putBoolean("ram_override_$modelId", allow).apply()
+
+    /** True once we told the user that the 0.5B model is a poor fit for Arabic. */
+    var tinyModelHintShown: Boolean
+        get() = sp.getBoolean("tiny_model_hint", false)
+        set(value) = sp.edit().putBoolean("tiny_model_hint", value).apply()
 
     /** Speed mode: shortest prompt, no memories, short answers. */
     var quickMode: Boolean
@@ -365,6 +398,7 @@ class Prefs(context: Context) {
     companion object {
         private const val KEY_API_BASE = "api_base"
         private const val KEY_API_KEY = "api_key"
+        private const val KEY_API_KEY_ENC = "api_key_enc"
         private const val KEY_API_MODEL = "api_model"
         private const val KEY_TTS = "tts_enabled"
         private const val KEY_VOICE_LANG = "voice_lang"

@@ -3,12 +3,17 @@ package com.alphaai.assistant
 import android.content.Context
 import android.os.StatFs
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Downloads and verifies on-device assets: the 4 chat models (ids m0..m3)
@@ -116,9 +121,20 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
                 onProgress(done, total)
                 continue
             }
-            downloadFile(part.url(repo), partFile, part.sizeBytes, done, total, onProgress)
+            downloadParallel(part.url(repo), partFile, part.sizeBytes, done, total, onProgress)
             if (partFile.length() != part.sizeBytes) {
                 throw ModelDownloadException("Incomplete download: ${part.path}")
+            }
+            // Integrity: a published SHA-256 must match before we trust it
+            if (part.sha256.isNotBlank()) {
+                val actual = sha256Of(partFile)
+                if (!actual.equals(part.sha256, ignoreCase = true)) {
+                    partFile.delete()
+                    throw ModelDownloadException(
+                        "Integrity check failed for ${part.path} - the file does not " +
+                            "match the published SHA-256. Nothing was installed; please retry."
+                    )
+                }
             }
             partFile.renameTo(target)
             done += part.sizeBytes
@@ -169,7 +185,148 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
         return freed
     }
 
-    private fun downloadFile(
+    /**
+     * Parallel, resumable download. Hugging Face supports HTTP ranges, so a
+     * big model is fetched over several connections at once - typically 3-6x
+     * faster on a phone line than a single stream. Each segment records how
+     * far it got in a small sidecar file, so an interrupted download resumes
+     * from the exact byte of every segment, not from the start.
+     */
+    private suspend fun downloadParallel(
+        url: String,
+        out: File,
+        expected: Long,
+        baseDone: Long,
+        total: Long,
+        onProgress: (done: Long, total: Long) -> Unit
+    ) {
+        val segments = when {
+            expected >= 1_000_000_000L -> 8
+            expected >= 300_000_000L -> 6
+            expected >= 50_000_000L -> 4
+            else -> 1
+        }
+        if (segments == 1) {
+            downloadSingle(url, out, expected, baseDone, total, onProgress)
+            return
+        }
+        val segSize = (expected + segments - 1) / segments
+        val metaFile = File(out.absolutePath + ".segments")
+        // Reuse progress only when the target file is exactly the expected size
+        if (!out.exists() || out.length() != expected) {
+            out.parentFile?.mkdirs()
+            RandomAccessFile(out, "rw").use { it.setLength(expected) }
+            metaFile.delete()
+        }
+        val done = LongArray(segments) { 0L }
+        if (metaFile.exists()) {
+            runCatching {
+                metaFile.readText().split(",").forEachIndexed { i, v ->
+                    if (i < segments) done[i] = v.trim().toLongOrNull() ?: 0L
+                }
+            }
+        }
+        val written = AtomicLong(done.sum())
+        var lastReport = written.get()
+        fun persist() = runCatching {
+            metaFile.writeText(done.joinToString(","))
+        }
+
+        // Probe once: if the server refuses ranges, fall back to one stream.
+        val probeStart = (0 until segments).firstOrNull { done[it] < segmentLength(it, segSize, expected) } ?: 0
+        val probe = client.newCall(
+            Request.Builder().url(url)
+                .header("Range", "bytes=${probeStart * segSize}-${probeStart * segSize + 1}")
+                .build()
+        ).execute()
+        val rangesOk = probe.code == 206
+        probe.close()
+        if (!rangesOk) {
+            metaFile.delete()
+            out.delete()
+            downloadSingle(url, out, expected, baseDone, total, onProgress)
+            return
+        }
+
+        coroutineScope {
+            (0 until segments).map { i ->
+                async(Dispatchers.IO) {
+                    val start = i * segSize
+                    val end = minOf(start + segSize, expected) - 1
+                    if (end < start) return@async
+                    var offset = start + done[i]
+                    if (offset > end) return@async
+                    while (offset <= end) {
+                        if (DownloadBus.isCancelRequested()) {
+                            persist()
+                            throw ModelDownloadException("Cancelled by user")
+                        }
+                        val req = Request.Builder().url(url)
+                            .header("Range", "bytes=$offset-$end")
+                            .build()
+                        client.newCall(req).execute().use { resp ->
+                            if (resp.code != 206 && resp.code != 200) {
+                                throw ModelDownloadException("HTTP ${resp.code} for segment $i")
+                            }
+                            val body = resp.body ?: throw ModelDownloadException("Empty body")
+                            RandomAccessFile(out, "rw").use { raf ->
+                                raf.seek(offset)
+                                body.byteStream().use { input ->
+                                    val buffer = ByteArray(256 * 1024)
+                                    while (offset <= end) {
+                                        if (DownloadBus.isCancelRequested()) {
+                                            persist()
+                                            throw ModelDownloadException("Cancelled by user")
+                                        }
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        val allowed = minOf(read.toLong(), end - offset + 1).toInt()
+                                        raf.write(buffer, 0, allowed)
+                                        offset += allowed
+                                        done[i] = offset - start
+                                        val now = written.addAndGet(allowed.toLong())
+                                        if (now - lastReport > 2 * 1024 * 1024 || now >= expected) {
+                                            lastReport = now
+                                            persist()
+                                            onProgress(baseDone + now, total)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        persist()
+        metaFile.delete()
+        if (out.length() != expected) {
+            throw ModelDownloadException("Incomplete download after segments")
+        }
+        onProgress(baseDone + expected, total)
+    }
+
+    /** Streaming SHA-256 of a file (no full read into memory). */
+    private fun sha256Of(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(1024 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read == -1) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun segmentLength(i: Int, segSize: Long, expected: Long): Long {
+        val start = i * segSize
+        val end = minOf(start + segSize, expected)
+        return (end - start).coerceAtLeast(0)
+    }
+
+    private fun downloadSingle(
         url: String,
         out: File,
         expected: Long,

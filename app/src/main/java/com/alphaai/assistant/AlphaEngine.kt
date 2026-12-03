@@ -151,8 +151,10 @@ object AlphaEngine {
         // One-shot override: the user explicitly asked to load the heavy
         // model anyway. The breadcrumb below still protects against a
         // native crash (the model gets auto-blocked if it kills the app).
-        val forced = prefs.forceHeavyModel
-        if (forced) prefs.forceHeavyModel = false
+        // "Load anyway" is remembered per model, so the warning never comes
+        // back for a model the user already approved.
+        val forced = prefs.forceHeavyModel || prefs.ramOverride(model.id)
+        if (prefs.forceHeavyModel) prefs.forceHeavyModel = false
 
         // Crash-safe model choice: a model that is blocked (killed the app
         // before) or does not fit the free RAM is never loaded; the largest
@@ -283,6 +285,10 @@ object AlphaEngine {
      * buffers, plus a safety margin for the rest of the system.
      */
     fun modelFitsDevice(context: Context, model: ModelCatalog.LocalModel): Boolean {
+        // A model under 1 GB (0.5B/1.5B) always fits a modern phone. Android
+        // reports low availMem because it caches apps on purpose, so gating
+        // these behind availMem only ever produces false warnings.
+        if (isTinyModel(model)) return true
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
@@ -343,11 +349,15 @@ object AlphaEngine {
     }
 
     private fun checkMemory(context: Context, model: ModelCatalog.LocalModel, ctxSize: Int) {
+        if (isTinyModel(model)) return // never block the small models
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
         val needed = (model.totalBytes * 0.40).toLong() + kvEstimate(ctxSize) + SAFETY_MARGIN
-        if (info.availMem < needed) {
+        // availMem excludes cached apps that Android can reclaim, so a phone
+        // with plenty of RAM can still report a few hundred MB. Only block
+        // when it is clearly not enough.
+        if (info.availMem < needed / 2) {
             throw TooHeavyException(tooHeavyMessage(context, ModelManager(context, Prefs(context)), model))
         }
     }
@@ -429,12 +439,16 @@ object AlphaEngine {
             threads = threads.coerceAtMost(2)
             lastBatterySaver = true
         }
+        // Small models ramble and hallucinate when hot: keep them cool and
+        // tight. The binding exposes no repeat-penalty knob, so temperature
+        // and top-p are the levers we have.
+        val tiny = isTinyModel(model)
         return LlamaConfig(
             contextSize = ctxSize,
             threads = threads,
-            temperature = prefs.genTemperature,
-            topP = prefs.genTopP,
-            topK = prefs.genTopK,
+            temperature = if (tiny) minOf(prefs.genTemperature, 0.35f) else prefs.genTemperature,
+            topP = if (tiny) minOf(prefs.genTopP, 0.9f) else prefs.genTopP,
+            topK = if (tiny) 40 else prefs.genTopK,
             seed = prefs.genSeed
         )
     }

@@ -147,21 +147,29 @@ class MainActivity : AppCompatActivity() {
         // Block the model that was loading/running when the process died.
         // Only a leftover from a risky native operation earns a block -
         // a download breadcrumb just means the user swiped the app away.
+        var degradedNote: String? = null
         if (CrashLogger.breadcrumbIsNativeRisk(this)) {
-            CrashLogger.breadcrumbModelId(this)?.let { blockedId ->
-                CrashLogger.blockModel(this, blockedId, "process died during this model")
-                // Self-heal: if the blocked model was the active one, switch
-                // to the largest downloaded model that safely fits instead of
-                // leaving the app brainless.
-                if (prefs.activeModelId == blockedId) {
+            CrashLogger.breadcrumbModelId(this)?.let { crashedId ->
+                val name = ModelCatalog.modelById(crashedId)?.displayName ?: crashedId
+                val kills = prefs.bumpKillCount(crashedId)
+                if (kills >= 3) {
+                    // Three kills is a pattern: stop loading it on this phone
+                    CrashLogger.blockModel(this, crashedId, "process died $kills times")
                     val mm = ModelManager(this, prefs)
                     val replacement = ModelCatalog.MODELS
-                        .filter { it.id != blockedId }
+                        .filter { it.id != crashedId }
                         .filter { mm.isDownloaded(it.id) }
                         .filter { it.id !in CrashLogger.blockedModels(this) }
-                        .filter { AlphaEngine.modelFitsDevice(this, it) }
                         .maxByOrNull { it.totalBytes }
-                    prefs.activeModelId = replacement?.id
+                    if (prefs.activeModelId == crashedId) prefs.activeModelId = replacement?.id
+                    degradedNote = "الموبايل قفل التطبيق 3 مرات وهو شغال على $name، فمنعته " +
+                        "عشان ميكراشش تاني. جرب موديل أخف من تاب Models."
+                } else {
+                    // First or second time: retry lighter, keep the model
+                    prefs.setModelDegraded(crashedId, true)
+                    degradedNote = "الموبايل قفل التطبيق آخر مرة وهو شغال على $name " +
+                        "(الرام قربت تخلص). هشغّله تاني بوضع موفر للذاكرة: context أصغر " +
+                        "وthreads أقل - أبطأ شوية بس مش هيقفل."
                 }
             }
         }
@@ -169,9 +177,8 @@ class MainActivity : AppCompatActivity() {
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("Alpha AI قفل لوحده المرة اللي فاتت")
             .setMessage(
-                "التطبيق اتقفل بشكل غير متوقع آخر مرة. لو فيه نموذج تسبب في كده " +
-                    "اتمنع تلقائيًا عشان ميكراشش تاني. ابعت التقرير ده لدعم ألفا لو " +
-                    "المشكلة اتكررت:\n\n$short"
+                (degradedNote ?: "التطبيق اتقفل بشكل غير متوقع آخر مرة.") +
+                    "\n\nابعت التقرير ده لو المشكلة اتكررت:\n\n" + short
             )
             .setPositiveButton("نسخ التقرير") { _, _ ->
                 val cm = getSystemService(Context.CLIPBOARD_SERVICE)

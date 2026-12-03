@@ -212,16 +212,13 @@ object AlphaEngine {
             else -> prefs.genMaxTokens
         }
         val maxTokens = (maxTokensRaw * lengthFactor).toInt().coerceIn(64, 1024)
-        // The prompt must fit the context window. Arabic runs ~2.5 characters
-        // per token here; if prompt + answer do not fit, llama.cpp drops or
-        // mangles tokens and the reply comes out as mojibake.
-        val promptTokens = (prompt.length + system.length) / 2 + 32
-        val neededCtx = promptTokens + maxTokens + 96
-        if (neededCtx > effectiveContextSize(safe, prefs, context)) {
-            prefs.genContextSize = neededCtx.coerceAtMost(safe.contextSize)
-            LlmEngine.release() // reload with the bigger window
-        }
-        var raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
+        // Fit the prompt to the context window by DROPPING OLD TURNS. Growing
+        // the context instead means a bigger KV cache on top of a ~900 MB
+        // model, which is what got the process killed on a 4 GB phone.
+        val ctxWindow = effectiveContextSize(safe, prefs, context)
+        val budgetTokens = (ctxWindow - maxTokens - 96).coerceAtLeast(256)
+        val fittedPrompt = fitPrompt(prompt, budgetTokens)
+        var raw = runWithRetry(modelManager, safe, fittedPrompt, system, prefs, maxTokens)
         // Small models sometimes answer an Arabic question in English, or with
         // a stock refusal. One cheap retry with an explicit instruction fixes
         // most of those without changing anything for good replies.
@@ -239,7 +236,7 @@ object AlphaEngine {
         if (looksLikeGarbage(raw)) {
             val retrySystem = system + "\n\nاكتب ردك بالعربي المصري بكلام مفهوم وقصير."
             val retry = runCatching {
-                runWithRetry(modelManager, safe, prompt, retrySystem, prefs, maxTokens)
+                runWithRetry(modelManager, safe, fittedPrompt, retrySystem, prefs, maxTokens)
             }.getOrNull()
             raw = if (!retry.isNullOrBlank() && !looksLikeGarbage(retry)) retry
             else if (arabicRatio(userText) > 0.4f)
@@ -249,7 +246,7 @@ object AlphaEngine {
         // An empty answer is a failure, not a reply: one more try.
         if (raw.isBlank()) {
             raw = runCatching {
-                runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
+                runWithRetry(modelManager, safe, fittedPrompt, system, prefs, maxTokens)
             }.getOrDefault(raw)
         }
         val (rawSpoken, actions) = parseActions(raw)
@@ -396,6 +393,29 @@ object AlphaEngine {
         return REFUSAL_HINTS.any { t.contains(it) }
     }
 
+    /**
+     * Drops the oldest lines until the prompt fits [budgetTokens]. Arabic runs
+     * about 2.5 characters per token with this tokenizer.
+     */
+    private fun fitPrompt(prompt: String, budgetTokens: Int): String {
+        val maxChars = (budgetTokens * 2.5).toInt()
+        if (prompt.length <= maxChars) return prompt
+        val lines = prompt.lines()
+        val kept = ArrayDeque<String>()
+        var used = 0
+        for (line in lines.asReversed()) {
+            if (used + line.length + 1 > maxChars) break
+            used += line.length + 1
+            kept.addFirst(line)
+        }
+        // Always keep the newest user line
+        val lastUser = lines.lastOrNull { it.startsWith("User:") } ?: ""
+        val body = kept.joinToString("\n")
+        return if (lastUser.isNotEmpty() && !body.contains(lastUser)) {
+            (body + "\n" + lastUser).take(maxChars)
+        } else body.take(maxChars)
+    }
+
     private fun buildPrompt(
         history: List<AiClient.ChatTurn>,
         userText: String,
@@ -478,13 +498,16 @@ object AlphaEngine {
                 lastError = "out of memory"
                 _loadState.value = LoadState.ERROR
                 if (ctx != null) {
-                    CrashLogger.blockModel(ctx, model.id, "OutOfMemoryError during load/run")
+                    // Degrade first, ban only if it keeps happening.
+                    val kills = Prefs(ctx).bumpKillCount(model.id)
+                    Prefs(ctx).setModelDegraded(model.id, true)
+                    if (kills >= 3) CrashLogger.blockModel(ctx, model.id, "OutOfMemoryError x$kills")
                     CrashLogger.clearBreadcrumb(ctx)
                 }
                 LlmEngine.release()
                 throw EngineException(
-                    "Not enough memory for ${model.displayName} - it has been " +
-                        "blocked automatically. Use a smaller model from the Models tab."
+                    "الرام مش كفاية لـ ${model.displayName} دلوقتي. هجرب تاني بوضع " +
+                        "موفر للذاكرة (context أصغر وthreads أقل) - لو كررها هقولك تنزل موديل أصغر."
                 )
             } catch (e: Exception) {
                 lastFailure = e
@@ -516,9 +539,17 @@ object AlphaEngine {
         // tight. The binding exposes no repeat-penalty knob, so temperature
         // and top-p are the levers we have.
         val tiny = isTinyModel(model)
+        // Degraded mode: this model killed the process once. Retry with the
+        // smallest footprint instead of banning a model that works.
+        val degraded = context != null && prefs.modelDegraded(model.id)
+        if (degraded) {
+            ctxSize = minOf(ctxSize, 1024)
+            threads = minOf(threads, 2)
+        }
         return LlamaConfig(
             contextSize = ctxSize,
             threads = threads,
+            gpuLayers = 0, // CPU only: no GPU driver to fight with
             temperature = if (tiny) minOf(prefs.genTemperature, 0.35f) else prefs.genTemperature,
             topP = if (tiny) minOf(prefs.genTopP, 0.9f) else prefs.genTopP,
             topK = if (tiny) 40 else prefs.genTopK,
@@ -545,7 +576,7 @@ object AlphaEngine {
      * so llama.cpp should run on the big cluster only (2-6 threads).
      */
     private fun effectiveThreads(prefs: Prefs): Int =
-        if (prefs.autoThreads) fastCoreCount() else prefs.genThreads
+        if (prefs.autoThreads) (fastCoreCount() - 1).coerceIn(2, 4) else prefs.genThreads
 
     /** Counts cores whose max frequency is within 80% of the fastest one. */
     private fun fastCoreCount(): Int {
@@ -570,12 +601,30 @@ object AlphaEngine {
      * of 4096/2048/1024/512 that fits, capped by the user's slider and the
      * model's own context size.
      */
+    /**
+     * Hard ceiling on the context window for this device and model. Bigger is
+     * not free: every token of context costs KV-cache memory that competes
+     * with the weights. On a 4 GB phone a 1.5B model gets 2048, never more.
+     */
+    private fun contextCeiling(model: ModelCatalog.LocalModel, context: Context): Int {
+        val gb = totalRam(context) / (1024.0 * 1024.0 * 1024.0)
+        val ceiling = when {
+            model.totalBytes >= 3_000_000_000L -> if (gb >= 8) 4096 else 2048
+            model.totalBytes >= 1_500_000_000L -> if (gb >= 6) 2048 else 1024
+            model.totalBytes >= 800_000_000L -> 2048
+            else -> 2048
+        }
+        return minOf(ceiling, model.contextSize)
+    }
+
     private fun effectiveContextSize(
         model: ModelCatalog.LocalModel,
         prefs: Prefs,
         context: Context?
     ): Int {
-        val cap = minOf(prefs.genContextSize, model.contextSize)
+        val cap = if (context != null)
+            minOf(prefs.genContextSize, contextCeiling(model, context))
+        else minOf(prefs.genContextSize, model.contextSize)
         if (!prefs.autoContext || context == null) return cap
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()

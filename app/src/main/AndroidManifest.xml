@@ -76,6 +76,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Keeps the process alive while the model generates -->
+        <service
+            android:name=".InferenceGuardService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
         <!-- Background listening mode -->
         <service
             android:name=".AssistantService"

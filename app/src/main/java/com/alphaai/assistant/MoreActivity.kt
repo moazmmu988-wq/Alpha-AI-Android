@@ -717,9 +717,25 @@ class MoreActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("Last crash report")
                     .setMessage(if (report.length > 1800) report.take(1800) + "\n…" else report)
-                    .setPositiveButton("Copy") { _, _ ->
+                    .setPositiveButton("Share") { _, _ ->
+                        // One tap to send the trace back
+                        runCatching {
+                            startActivity(
+                                Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, "Alpha AI crash report")
+                                        putExtra(Intent.EXTRA_TEXT, report)
+                                    },
+                                    "Share crash report"
+                                )
+                            )
+                        }
+                    }
+                    .setNeutralButton("Copy") { _, _ ->
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
                         cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
+                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
                     }
                     .setNegativeButton("Clear") { _, _ ->
                         CrashLogger.clearReports(this)

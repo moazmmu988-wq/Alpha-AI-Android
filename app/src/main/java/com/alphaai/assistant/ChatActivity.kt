@@ -834,6 +834,9 @@ class ChatActivity : AppCompatActivity() {
         val history = adapter.asTurns().dropLast(1)
         lifecycleScope.launch {
             startThinkingUi()
+            // Foreground service + wake lock: without it the system may kill
+            // the process mid-generation on a low-memory phone.
+            InferenceGuardService.start(this@ChatActivity)
             try {
                 val reply = AlphaEngine.chat(
                     this@ChatActivity, modelManager, model, history, text, persona, prefs
@@ -885,6 +888,8 @@ class ChatActivity : AppCompatActivity() {
                     "حصل خطأ في النموذج المحلي: ${e.message ?: e.javaClass.simpleName}\n" +
                         "جرب نموذج أصغر من تاب Models أو استخدم الـ cloud API."
                 )
+            } finally {
+                InferenceGuardService.stop(this@ChatActivity)
             }
             persistHistory()
         }

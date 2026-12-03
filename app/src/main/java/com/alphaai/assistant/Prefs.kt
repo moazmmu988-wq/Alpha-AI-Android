@@ -309,6 +309,22 @@ class Prefs(context: Context) {
         get() = sp.getString("reply_length", "normal") ?: "normal"
         set(value) = sp.edit().putString("reply_length", value).apply()
 
+    // ---- degraded mode: a model the phone killed once, retried lighter ----
+
+    fun modelDegraded(modelId: String): Boolean =
+        sp.getBoolean("degraded_$modelId", false)
+
+    fun setModelDegraded(modelId: String, degraded: Boolean) =
+        sp.edit().putBoolean("degraded_$modelId", degraded).apply()
+
+    fun killCount(modelId: String): Int = sp.getInt("kills_$modelId", 0)
+
+    fun bumpKillCount(modelId: String): Int {
+        val next = killCount(modelId) + 1
+        sp.edit().putInt("kills_$modelId", next).apply()
+        return next
+    }
+
     // ---- rolling digest of the conversation ----
 
     fun digest(personaName: String): String =

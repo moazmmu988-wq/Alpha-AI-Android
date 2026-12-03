@@ -747,8 +747,20 @@ class ChatActivity : AppCompatActivity() {
                 }
                 is AiClient.Result.Failed -> {
                     addAiMessage(
-                        "مش قادر أوصل للسحابة (${res.detail}).\n" +
-                            "اتأكد من النت أو من المفتاح في تاب More."
+                        when (res.kind) {
+                            AiClient.KIND_BADKEY ->
+                                "المفتاح مرفوض 🔑\nافتح تاب More > إعداد السحابة وصلّح المفتاح."
+                            AiClient.KIND_MODEL ->
+                                "اسم الموديل مش موجود عند المزوّد.\n" +
+                                    "افتح More > اختار الموديل واختار واحد من القائمة."
+                            AiClient.KIND_REQUEST ->
+                                "حصلت مشكلة في الطلب نفسه (مش في المفتاح).\nجرّب تاني."
+                            AiClient.KIND_SERVER ->
+                                "سيرفر المزوّد واقع دلوقتي.\nاستنى دقيقة وجرب تاني."
+                            AiClient.KIND_NETWORK ->
+                                "مش قادر أوصل للسحابة.\nاتأكد من النت وجرب تاني."
+                            else -> "الرد ما وصلش.\nجرّب تاني بعد شوية."
+                        }
                     )
                 }
             }

@@ -34,11 +34,24 @@ class AiClient(private val prefs: Prefs) {
         data class NoKey(val provider: String, val signupUrl: String) : Result()
         /** 401/403: the key is wrong or revoked. */
         data class BadKey(val provider: String, val detail: String) : Result()
-        /** Offline, timeout, 5xx, anything else. */
-        data class Failed(val detail: String, val provider: String) : Result()
+        /** Offline, timeout, 5xx, anything else. [kind] says which failure. */
+        data class Failed(
+            val detail: String,
+            val provider: String,
+            val kind: String = KIND_OTHER
+        ) : Result()
     }
 
     data class ChatTurn(val role: String, val content: String)
+
+    companion object {
+        const val KIND_NETWORK = "network"
+        const val KIND_MODEL = "model"
+        const val KIND_BADKEY = "badkey"
+        const val KIND_REQUEST = "request"
+        const val KIND_SERVER = "server"
+        const val KIND_OTHER = "other"
+    }
 
     /** One function call the model asked for. */
     data class ToolCall(val id: String, val name: String, val args: JSONObject)
@@ -50,6 +63,24 @@ class AiClient(private val prefs: Prefs) {
         .build()
 
     private fun provider(): CloudProvider = CloudProviders.byId(prefs.cloudProvider)
+
+    /**
+     * The message list every request sends.
+     *
+     * Gemini's compatibility layer drops a conversation that holds only a
+     * system message, and answers INVALID_ARGUMENT "contents is not
+     * specified" - so an empty history always gets one user turn.
+     */
+    private fun messagesFrom(systemPrompt: String, history: List<ChatTurn>): JSONArray {
+        val messages = JSONArray()
+        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
+        val turns = history.takeLast(14)
+        turns.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.content)) }
+        if (turns.none { it.role == "user" }) {
+            messages.put(JSONObject().put("role", "user").put("content", "مرحبا"))
+        }
+        return messages
+    }
 
     private fun baseUrl(): String {
         val p = provider()
@@ -72,11 +103,7 @@ class AiClient(private val prefs: Prefs) {
         if (key.isBlank()) return@withContext Result.NoKey(p.label, p.signupUrl)
 
         try {
-            val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
-            history.takeLast(14).forEach { turn ->
-                messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
-            }
+            val messages = messagesFrom(systemPrompt, history)
             val bodyJson = JSONObject()
                 .put("model", model())
                 .put("messages", messages)
@@ -133,11 +160,7 @@ class AiClient(private val prefs: Prefs) {
         if (key.isBlank()) return@withContext Result.NoKey(p.label, p.signupUrl)
 
         try {
-            val messages = JSONArray()
-            messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
-            history.takeLast(14).forEach { turn ->
-                messages.put(JSONObject().put("role", turn.role).put("content", turn.content))
-            }
+            val messages = messagesFrom(systemPrompt, history)
 
             val toolBody = JSONObject()
                 .put("model", model())
@@ -221,9 +244,13 @@ class AiClient(private val prefs: Prefs) {
                     Result.BadKey(p.label, "المفتاح مرفوض (${response.code}). اعمله تاني وحطه من جديد."),
                     emptyList(), JSONArray()
                 )
-                !response.isSuccessful -> return Raw(
-                    Result.Failed("${response.code}: ${shortError(text)}", p.label), emptyList(), JSONArray()
-                )
+                !response.isSuccessful -> {
+                    val message = shortError(text)
+                    return Raw(
+                        Result.Failed("${response.code}: $message", p.label, kindOf(response.code, message)),
+                        emptyList(), JSONArray()
+                    )
+                }
             }
             val message = runCatching {
                 JSONObject(text).optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("message")
@@ -286,10 +313,30 @@ class AiClient(private val prefs: Prefs) {
         }.getOrDefault(emptyList())
     }
 
+    /** The provider's own sentence, with the JSON around it removed. */
     private fun shortError(body: String): String {
         val message = runCatching {
             JSONObject(body).optJSONObject("error")?.optString("message")
         }.getOrNull()
-        return (message ?: body).take(160)
+        val clean = (message ?: body)
+            .replace(Regex("[{}\[\]\"]"), " ")
+            .replace("\\n", " ")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        return clean.take(140)
+    }
+
+    /** Which failure this really is, so the screen can say one clear thing. */
+    private fun kindOf(code: Int, message: String): String {
+        val m = message.lowercase()
+        return when {
+            code == 401 || code == 403 || m.contains("api_key_invalid") ||
+                m.contains("api key not valid") -> KIND_BADKEY
+            code == 404 || m.contains("not found") || m.contains("not_found") -> KIND_MODEL
+            code == 429 || m.contains("quota") || m.contains("resource_exhausted") -> KIND_OTHER
+            m.contains("contents is not specified") || m.contains("invalid_argument") -> KIND_REQUEST
+            code >= 500 -> KIND_SERVER
+            else -> KIND_OTHER
+        }
     }
 }

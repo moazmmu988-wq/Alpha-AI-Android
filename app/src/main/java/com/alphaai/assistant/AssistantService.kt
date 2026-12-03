@@ -304,7 +304,7 @@ class AssistantService : Service(), VoiceManager.Listener {
             val spoken = try {
                 val riskyActions = mutableListOf<AlphaEngine.Action>()
                 val cloud = AiClient(prefs).chatWithTools(
-                    emptyList(),
+                    listOf(AiClient.ChatTurn("user", text)),
                     AlphaEngine.buildToolPrompt(persona, prefs, text),
                     ToolRegistry.schema()
                 ) { calls ->

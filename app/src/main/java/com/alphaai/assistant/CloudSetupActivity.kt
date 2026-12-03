@@ -133,13 +133,14 @@ class CloudSetupActivity : AppCompatActivity() {
             var res = withTimeoutOrNull(60_000) {
                 withContext(Dispatchers.IO) {
                     AiClient(prefs).chatDetailed(
-                        emptyList(), "Reply with the single word: OK"
+                        listOf(AiClient.ChatTurn("user", "قول OK وبس")),
+                        "You are a connection test. Answer with one word."
                     )
                 }
             }
             // A wrong model name is a setup problem, not a key problem: pick
             // one the provider actually lists and try once more.
-            if (res is AiClient.Result.Failed && looksLikeModelError(res.detail)) {
+            if (res is AiClient.Result.Failed && res.kind == AiClient.KIND_MODEL) {
                 binding.resultText.text = "بختبر موديل تاني من القائمة…"
                 res = withTimeoutOrNull(60_000) { recoverModel() } ?: res
             }
@@ -174,18 +175,25 @@ class CloudSetupActivity : AppCompatActivity() {
                     )
                     if (firstRun) openApp()
                 }
-                is AiClient.Result.Failed -> show(
-                    if (isNetworkError(res.detail))
-                        "مفيش نت 📶\n" +
-                            "المفتاح متسجل، بس التطبيق مش قادر يوصل للسيرفر. شغّل الواي فاي " +
-                            "أو البيانات وجرب تاني."
-                    else
-                        "الطلب فشل: ${res.detail}\n" +
-                            "لو الرقم 404 يبقى اسم الموديل مش موجود - هنختار واحد تاني لوحده.",
-                    error = true
-                )
+                is AiClient.Result.Failed -> show(failureText(res), error = true)
             }
         }
+    }
+
+    /**
+     * One explanation per failure, in Arabic, never the provider's JSON.
+     * He saw a wall of braces on this screen; that must not happen again.
+     */
+    private fun failureText(res: AiClient.Result.Failed): String = when (res.kind) {
+        AiClient.KIND_BADKEY -> "المفتاح غلط أو ملغي ❌\nاعمل مفتاح جديد من AI Studio والصقه تاني."
+        AiClient.KIND_MODEL -> "اسم الموديل مش موجود عند المزوّد.\n" +
+            "هنختار موديل تاني من القائمة لوحده - دوس اختبر واحفظ تاني."
+        AiClient.KIND_REQUEST -> "المفتاح وصل للسيرفر، بس الطلب نفسه اترفض (مشكلة في التطبيق).\n" +
+            "جرّب تاني؛ لو اتكررت ابعتلي صورة الرسالة دي."
+        AiClient.KIND_SERVER -> "سيرفر المزوّد واقع دلوقتي.\nاستنى دقيقة وجرب تاني."
+        AiClient.KIND_NETWORK -> "مفيش نت 📶\nالمفتاح متسجل، بس التطبيق مش قادر يوصل للسيرفر. " +
+            "شغّل الواي فاي أو البيانات وجرب تاني."
+        else -> "الطلب ما نجحش (${res.detail}).\nجرّب تاني بعد شوية."
     }
 
     /** 404 / "model not found": the configured model name does not exist. */
@@ -203,7 +211,10 @@ class CloudSetupActivity : AppCompatActivity() {
             ?: models.firstOrNull()
             ?: return@withContext null
         prefs.cloudModel = pick
-        client.chatDetailed(emptyList(), "Reply with the single word: OK")
+        client.chatDetailed(
+            listOf(AiClient.ChatTurn("user", "قول OK وبس")),
+            "You are a connection test. Answer with one word."
+        )
     }
 
     /** No internet looks like an exception name in the detail string. */

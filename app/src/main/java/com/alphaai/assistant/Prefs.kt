@@ -431,6 +431,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("bubble_on", true)
         set(value) = sp.edit().putBoolean("bubble_on", value).apply()
 
+    /**
+     * Send the raw microphone audio to the model instead of a transcript.
+     *
+     * On by default: the model hears the room, the wake phrase and the request
+     * from the same stream, so nothing is lost to a text pass first.
+     */
+    var rawAudioMode: Boolean
+        get() = sp.getBoolean("raw_audio_mode", true)
+        set(value) = sp.edit().putBoolean("raw_audio_mode", value).apply()
+
     /** The one-time explanation card in the chat has been shown and acted on. */
     var bubbleCardSeen: Boolean
         get() = sp.getBoolean("bubble_card_seen", false)

@@ -23,6 +23,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Background mode: a foreground service with a persistent notification that
@@ -159,6 +160,12 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     private fun startListening() {
         if (!active || busy || VoiceManager.isSpeaking()) return
+        // Raw mode: the microphone itself goes to the model. No transcript is
+        // made on the device, so nothing is lost before the model hears it.
+        if (prefs.rawAudioMode) {
+            startRawListening()
+            return
+        }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
         // Politeness: never open the mic over music or a video - the
         // recognizer would transcribe the song and nobody can talk anyway.
@@ -190,7 +197,63 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     private fun stopListening() {
         runCatching { recognizer?.stopListening() }
+        runCatching { RawAudio.stop() }
         MicOwner.release("service")
+        MicOwner.release("raw")
+    }
+
+    /** One PCM stream to the model, with the pre-roll and filters in RawAudio. */
+    private fun startRawListening() {
+        if (RawAudio.isRunning()) return
+        if (!MicOwner.acquire("raw")) return
+        RawAudio.start(
+            this,
+            onUtterance = { wav -> handler.post { handleRawUtterance(wav) } },
+            onError = { message ->
+                AppLog.add("raw", message)
+                MicOwner.release("raw")
+                // A mic that cannot open must not leave the service mute.
+                prefs.rawAudioMode = false
+                if (active) scheduleRelisten(600)
+            }
+        )
+    }
+
+    /**
+     * A finished utterance, as audio. The model decides whether it opens with
+     * the wake phrase and answers it in one call.
+     */
+    private fun handleRawUtterance(wav: ByteArray) {
+        if (!active || busy) return
+        setBusy()
+        scope.launch {
+            when (val outcome = GeminiAudio.answer(wav, prefs)) {
+                is GeminiAudio.Outcome.Text -> {
+                    AppLog.add("raw", "answered ${outcome.text.length} chars")
+                    val command = withContext(Dispatchers.IO) {
+                        runCatching { commands.process(outcome.text) }.getOrNull()
+                    }
+                    val spoken = when {
+                        command == null -> outcome.text
+                        command.handled -> command.reply.ifBlank { outcome.text }
+                        else -> outcome.text
+                    }
+                    speakAndResume(spoken)
+                }
+                is GeminiAudio.Outcome.Skip -> {
+                    // Not addressed to the assistant: say nothing at all.
+                    clearBusy()
+                }
+                is GeminiAudio.Outcome.Failed -> {
+                    AppLog.add("raw", "audio unusable: ${outcome.reason}")
+                    // The model would not take the audio: fall back to the
+                    // recognizer for this session rather than go silent.
+                    prefs.rawAudioMode = false
+                    clearBusy()
+                    scheduleRelisten(400)
+                }
+            }
+        }
     }
 
     private val listener = object : RecognitionListener {

@@ -422,10 +422,19 @@ class Prefs(context: Context) {
         get() = sp.getString("cloud_voice_name", "Kore") ?: "Kore"
         set(value) = sp.edit().putString("cloud_voice_name", value).apply()
 
-    /** The floating bubble over other apps. */
+    /**
+     * The floating bubble over other apps. On by default: the only thing that
+     * should stand between him and the bubble is the Android permission, not a
+     * switch he has to find. The switch exists to turn it off.
+     */
     var bubbleEnabled: Boolean
-        get() = sp.getBoolean("bubble_on", false)
+        get() = sp.getBoolean("bubble_on", true)
         set(value) = sp.edit().putBoolean("bubble_on", value).apply()
+
+    /** The one-time explanation card in the chat has been shown and acted on. */
+    var bubbleCardSeen: Boolean
+        get() = sp.getBoolean("bubble_card_seen", false)
+        set(value) = sp.edit().putBoolean("bubble_card_seen", value).apply()
 
     var bubbleX: Int
         get() = sp.getInt("bubble_x", 0)

@@ -50,13 +50,37 @@ class BubbleService : Service() {
         var running = false
             private set
 
-        fun start(context: Context) {
-            if (!Settings.canDrawOverlays(context)) return
-            runCatching {
+        fun canOverlay(context: Context): Boolean =
+            runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+
+        /** The screen that grants "display over other apps" for this app. */
+        fun overlaySettingsIntent(context: Context): Intent =
+            Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                android.net.Uri.parse("package:${context.packageName}")
+            )
+
+        /**
+         * Starts the bubble and says whether it worked. A silent no-op is what
+         * made him install this build and see no icon at all, so every failure
+         * comes back to the caller to be shown in one Arabic line.
+         */
+        fun ensureStarted(context: Context): Boolean {
+            if (!canOverlay(context)) return false
+            if (running) return true
+            return runCatching {
                 ContextCompat.startForegroundService(
                     context, Intent(context, BubbleService::class.java)
                 )
+                true
+            }.getOrElse { e ->
+                AppLog.add("bubble", "start failed: ${e.javaClass.simpleName}: ${e.message}")
+                false
             }
+        }
+
+        fun start(context: Context) {
+            ensureStarted(context)
         }
 
         fun stop(context: Context) {

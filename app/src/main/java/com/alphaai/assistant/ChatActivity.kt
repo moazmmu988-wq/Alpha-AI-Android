@@ -319,6 +319,7 @@ class ChatActivity : AppCompatActivity() {
         AppForeground.enter()
         refreshModelStatus()
         refreshAccessibilityBanner()
+        refreshBubble()
         // Entering the chat never starts recording: the mic only opens on a
         // deliberate press, or when the background service already runs.
         handsFree = prefs.handsFreeEnabled
@@ -361,6 +362,34 @@ class ChatActivity : AppCompatActivity() {
             }
             binding.accessibilityBannerButton.setOnClickListener {
                 AccessibilityController.openSettings(this)
+            }
+        }
+    }
+
+    /**
+     * The bubble, made discoverable instead of documented.
+     *
+     * Without the "display over other apps" permission nothing can appear, so
+     * the chat says what the bubble is and offers the one button that grants
+     * it. Once granted, the bubble starts on its own: the switch in settings
+     * is there to turn it off, not the only way to turn it on.
+     */
+    private fun refreshBubble() {
+        runCatching {
+            val granted = BubbleService.canOverlay(this)
+            if (granted && prefs.bubbleEnabled && !BubbleService.running) {
+                val started = BubbleService.ensureStarted(this)
+                if (!started) {
+                    toast("الإذن موجود بس الأيقونة مش عايزة تظهر، جرب تقفل التطبيق وتفتحه تاني")
+                }
+            }
+            val show = !granted && !prefs.bubbleCardSeen
+            binding.bubbleBanner.visibility =
+                if (show) android.view.View.VISIBLE else android.view.View.GONE
+            binding.bubbleBannerButton.setOnClickListener {
+                prefs.bubbleCardSeen = true
+                binding.bubbleBanner.visibility = android.view.View.GONE
+                runCatching { startActivity(BubbleService.overlaySettingsIntent(this)) }
             }
         }
     }

@@ -38,6 +38,7 @@ class MainActivity : AppCompatActivity() {
             setContentView(binding.root)
             prefs = Prefs(this)
             setUp()
+            setUpBubbleButton()
             runCatching { SafeMode.promptIfActive(this) }
         } catch (t: Throwable) {
             // Building the first screen must never close the app: show a plain
@@ -47,6 +48,34 @@ class MainActivity : AppCompatActivity() {
             }
             runCatching { CrashLogger.saveCrash(this, Thread.currentThread(), t) }
             showFallbackScreen()
+        }
+    }
+
+    /**
+     * "الأيقونة العايمة" on the home screen: one tap to the permission, then
+     * one tap to show it. Nobody should have to hunt for a switch.
+     */
+    private fun setUpBubbleButton() {
+        runCatching {
+            binding.bubbleButton.setOnClickListener {
+                if (!BubbleService.canOverlay(this)) {
+                    android.widget.Toast.makeText(
+                        this,
+                        "محتاج إذن الظهور فوق التطبيقات الأول",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                    runCatching { startActivity(BubbleService.overlaySettingsIntent(this)) }
+                    return@setOnClickListener
+                }
+                prefs.bubbleEnabled = true
+                val ok = BubbleService.ensureStarted(this)
+                android.widget.Toast.makeText(
+                    this,
+                    if (ok) "الأيقونة العايمة ظهرت ✅"
+                    else "الأيقونة مش عايزة تظهر، جرب تقفل التطبيق وتفتحه تاني",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
         }
     }
 

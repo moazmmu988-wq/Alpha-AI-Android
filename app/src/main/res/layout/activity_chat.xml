@@ -128,6 +128,32 @@
             android:text="فعّل خدمة الوصول" />
     </LinearLayout>
 
+    <!-- The bubble needs one Android permission; ask once, right here -->
+    <LinearLayout
+        android:id="@+id/bubbleBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#334F46E5"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/bubbleBannerText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:text="الأيقونة العايمة تخليك تكلم ألفا من أي تطبيق. محتاجة إذن الظهور فوق التطبيقات" />
+
+        <Button
+            android:id="@+id/bubbleBannerButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="اسمح بالظهور فوق التطبيقات" />
+    </LinearLayout>
+
     <!-- messages -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/chatRecycler"

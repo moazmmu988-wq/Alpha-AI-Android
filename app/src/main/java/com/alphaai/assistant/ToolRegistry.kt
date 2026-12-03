@@ -41,10 +41,10 @@ object ToolRegistry {
         val params: JSONObject,
         /** Real-world consequences: the user confirms before it runs. */
         val destructive: Boolean = false,
-        /** Canonical command for CommandProcessor. */
-        val command: (String) -> String,
         /** Screen actions run here instead of going through a command string. */
-        val run: ((Context, JSONObject) -> String)? = null
+        val run: ((Context, JSONObject) -> String)? = null,
+        /** Canonical command for CommandProcessor. Trailing lambda binds here. */
+        val command: (String) -> String
     )
 
     private fun p(type: String, desc: String, values: List<String>? = null): JSONObject {

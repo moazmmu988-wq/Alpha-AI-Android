@@ -186,7 +186,7 @@ object ScreenReader {
         }
         val action = if (forward) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-        val ok = runCatching { scrollable?.performAction(action) }.getOrDefault(false) ||
+        val ok = (runCatching { scrollable?.performAction(action) }.getOrNull() ?: false) ||
             AccessibilityController.scroll(forward)
         return if (ok) "عملت سكرول.\n\nالشاشة دلوقتي:\n" + snapshot()
         else "الشاشة دي مفيهاش حاجة تتزحلق 🙏"

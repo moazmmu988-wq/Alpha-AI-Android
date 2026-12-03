@@ -257,7 +257,9 @@ class ChatActivity : AppCompatActivity() {
             if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%",
             if (ar) "قوالب سريعة ✍️" else "Quick templates ✍️",
             if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️",
-            if (ar) "تبديل الموديل 🔄" else "Switch model 🔄"
+            if (ar) "تبديل الموديل 🔄" else "Switch model 🔄",
+            if (ar) (if (prefs.quickMode) "وضع السرعة: شغال ⚡" else "وضع السرعة: مقفول ⚡")
+            else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡")
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -286,6 +288,14 @@ class ChatActivity : AppCompatActivity() {
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
                     11 -> showModelSwitcher()
+                    12 -> {
+                        prefs.quickMode = !prefs.quickMode
+                        toast(
+                            if (prefs.quickMode)
+                                "وضع السرعة شغال: ردود أقصر وأسرع بكتير"
+                            else "وضع السرعة مقفول: ردود أطول وأدق"
+                        )
+                    }
                     8 -> {
                         // Cycle 100% → 115% → 130% → 85% → 100%
                         val next = when {

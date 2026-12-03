@@ -88,6 +88,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_WAKE_WORD, false)
         set(value) = sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
 
+    /** Speed mode: shortest prompt, no memories, short answers. */
+    var quickMode: Boolean
+        get() = sp.getBoolean(KEY_QUICK_MODE, false)
+        set(value) = sp.edit().putBoolean(KEY_QUICK_MODE, value).apply()
+
     // ---- last thing the assistant said (for "repeat that") ----
 
     var lastSpokenText: String
@@ -379,6 +384,7 @@ class Prefs(context: Context) {
         private const val KEY_EXTRA_PREFIX = "extra_prompt_"
         private const val KEY_OVERRIDE_PREFIX = "prompt_override_"
         private const val KEY_LAST_SPOKEN = "last_spoken_text"
+        private const val KEY_QUICK_MODE = "quick_mode"
         private const val KEY_DRAFT_PREFIX = "draft_"
         private const val KEY_PITCH_PREFIX = "persona_pitch_"
         private const val KEY_RATE_PREFIX = "persona_rate_"

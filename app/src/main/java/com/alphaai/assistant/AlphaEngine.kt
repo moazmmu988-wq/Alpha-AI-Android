@@ -78,8 +78,12 @@ object AlphaEngine {
      * A tiny model needs rules, not an essay: identity + language lock +
      * worked examples + the action tags. Everything else confuses it.
      */
-    private fun compactSystemPrompt(persona: Persona, prefs: Prefs): String {
-        val memories = prefs.memories().take(6)
+    private fun compactSystemPrompt(
+        persona: Persona,
+        prefs: Prefs,
+        withMemories: Boolean = true
+    ): String {
+        val memories = if (withMemories) prefs.memories().take(6) else emptyList()
         return buildString {
             append("انت ").append(persona.displayName).append("، مساعد ذكي جوه تطبيق Alpha AI. ")
             append(persona.role).append(".\n")
@@ -108,7 +112,7 @@ object AlphaEngine {
         compact: Boolean = false
     ): String {
         if (compact && prefs.promptOverride(persona.name).isBlank()) {
-            return compactSystemPrompt(persona, prefs)
+            return compactSystemPrompt(persona, prefs, withMemories = !prefs.quickMode)
         }
         val extra = prefs.extraPrompt(persona.name).trim()
         val memories = prefs.memories()
@@ -158,17 +162,23 @@ object AlphaEngine {
         if (!forced) checkMemory(context, safe, effectiveContextSize(safe, prefs, context))
         // Tiny models: short prompt, short history, short answers. Re-processing
         // a 3000-character prompt every turn is the main speed killer on a 0.5B.
-        val tiny = isTinyModel(safe)
+        val quick = prefs.quickMode
+        val tiny = isTinyModel(safe) || quick
         val prompt = buildPrompt(
-            history, userText, prefs.historyTurns,
-            charBudget = if (tiny) 700 else 3000
+            history, userText,
+            if (quick) 2 else prefs.historyTurns,
+            charBudget = if (quick) 400 else if (tiny) 700 else 3000
         )
         val system = buildSystemPrompt(persona, prefs, compact = tiny)
         // NOTE: no hard timeout here on purpose - cancelling the coroutine
         // would not stop the native llama.cpp call, and releasing the model
         // while it decodes is a use-after-free. The watchdog in background
         // mode and the user's ability to leave the chat cover hangs.
-        val maxTokens = if (tiny) prefs.genMaxTokens.coerceAtMost(256) else prefs.genMaxTokens
+        val maxTokens = when {
+            quick -> 160
+            tiny -> prefs.genMaxTokens.coerceAtMost(256)
+            else -> prefs.genMaxTokens
+        }
         var raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
         // Small models sometimes answer an Arabic question in English, or with
         // a stock refusal. One cheap retry with an explicit instruction fixes
@@ -182,6 +192,12 @@ object AlphaEngine {
                 }.getOrNull()
                 if (!retry.isNullOrBlank() && arabicRatio(retry) > arabicRatio(raw)) raw = retry
             }
+        }
+        // An empty answer is a failure, not a reply: one more try.
+        if (raw.isBlank()) {
+            raw = runCatching {
+                runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
+            }.getOrDefault(raw)
         }
         val (spoken, actions) = parseActions(raw)
         // Session stats

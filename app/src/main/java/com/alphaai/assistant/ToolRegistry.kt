@@ -32,7 +32,8 @@ object ToolRegistry {
     private val ACCESSIBILITY_TOOLS = setOf(
         "open_notifications", "open_quick_settings", "navigation", "scroll",
         "lock_phone", "type_text", "power_menu", "screenshot",
-        "read_screen", "tap", "type_text_in", "scroll_screen", "wait_for_screen"
+        "read_screen", "tap", "type_text_in", "scroll_screen", "wait_for_screen",
+        "compose_message"
     )
 
     class Tool(
@@ -85,7 +86,18 @@ object ToolRegistry {
             "tap", "تدوس على حاجة على الشاشة باسمها أو بالنص اللي مكتوب عليها",
             schema(listOf("target"), "target" to p("string", "النص اللي مكتوب على الزرار")),
             command = { "" },
-            run = { _, args -> ScreenReader.tap(args.optString("target")) }
+            run = { _, args ->
+                val target = args.optString("target")
+                // The model cannot press send on its own: the only way past
+                // this is the user's approval button, which opens the gate for
+                // a moment (SendGate.allowSendTap).
+                if (ComposeFlow.isSendTarget(target) && !SendGate.sendTapAllowed) {
+                    AppLog.add("send", "tap on send refused: no approval")
+                    "مش هدوس على زرار الإرسال لوحدي. الرسالة محتاجة تأكيد المستخدم الأول."
+                } else {
+                    ScreenReader.tap(target)
+                }
+            }
         ),
 
         Tool(
@@ -132,6 +144,45 @@ object ToolRegistry {
             run = { _, args ->
                 val secs = args.optString("seconds").toLongOrNull()?.coerceIn(1, 20) ?: 8
                 ScreenReader.waitFor(args.optString("text"), secs * 1000)
+            }
+        ),
+
+        Tool(
+            "compose_message",
+            "تفتح محادثة شخص وتكتب الرسالة جواها من غير ما تبعتها",
+            schema(
+                listOf("app", "chat", "text"),
+                "app" to p("string", "اسم التطبيق: واتساب، تلجرام…"),
+                "chat" to p("string", "اسم المحادثة أو الشخص"),
+                "text" to p("string", "نص الرسالة")
+            ),
+            command = { "" },
+            run = { ctx, args ->
+                ComposeFlow.compose(
+                    ctx,
+                    args.optString("app"),
+                    args.optString("chat"),
+                    args.optString("text")
+                )
+            }
+        ),
+
+        Tool(
+            "send_message",
+            "تطلب إذن المستخدم تبعت رسالة كتبتها (مش بتبعت لوحدها)",
+            schema(
+                listOf("app", "chat", "text"),
+                "app" to p("string", "اسم التطبيق"),
+                "chat" to p("string", "اسم المحادثة"),
+                "text" to p("string", "نص الرسالة")
+            ),
+            command = { "" },
+            run = { _, args ->
+                SendGate.park(
+                    args.optString("app"),
+                    args.optString("chat"),
+                    args.optString("text")
+                )
             }
         ),
 

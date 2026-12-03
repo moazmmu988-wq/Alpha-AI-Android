@@ -200,6 +200,12 @@ class ChatActivity : AppCompatActivity() {
                 .show()
         }
         binding.stopSpeakButton.setOnClickListener { VoiceManager.stop() }
+
+        // Message gate: the card, and the only two decisions that exist
+        binding.sendApproveButton.setOnClickListener { approveSend() }
+        binding.sendCancelButton.setOnClickListener { cancelSend() }
+        SendGate.onPending = { draft -> runOnUiThread { showSendGate(draft) } }
+        SendGate.pending()?.let { showSendGate(it) }
         binding.regenerateButton.setOnClickListener { regenerate() }
         binding.chatMenuButton.setOnClickListener { showChatMenu() }
 
@@ -1057,6 +1063,41 @@ class ChatActivity : AppCompatActivity() {
         handleUserText(lastUser, isRetry = true)
     }
 
+    // ---------- message gate: nothing leaves without this ----------
+
+    private fun showSendGate(draft: SendGate.Draft) {
+        binding.sendGateText.text = buildString {
+            append("هبعت لـ \"").append(draft.chat).append("\" على ")
+            append(draft.app).append(":\n")
+            append("\"").append(draft.text).append("\"")
+        }
+        binding.sendGateBar.visibility = android.view.View.VISIBLE
+    }
+
+    /** The only place in the app that sends a message the assistant wrote. */
+    private fun approveSend() {
+        val draft = SendGate.pending()
+        binding.sendGateBar.visibility = android.view.View.GONE
+        if (draft == null) return
+        SendGate.allowSendTap()
+        val line = ComposeFlow.sendNow(this, draft)
+        SendGate.clear()
+        addAiMessage(line)
+        speak(line)
+    }
+
+    private fun cancelSend() {
+        val draft = SendGate.clear()
+        binding.sendGateBar.visibility = android.view.View.GONE
+        if (draft != null) {
+            // Clear what was typed, so "لأ" leaves nothing half-written
+            runCatching { ScreenReader.typeInto("", null, true) }
+        }
+        val line = if (draft == null) "مفيش رسالة معلقة." else "مسحت المسودة، ومبعتش حاجة."
+        addAiMessage(line)
+        speak(line)
+    }
+
     private fun speak(text: String) {
         // Remember the answer even when it is not spoken: "كرر" reads this.
         if (text.isNotBlank()) prefs.lastSpokenText = text
@@ -1325,6 +1366,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        SendGate.onPending = null
         VoiceSession.stopSilenceWatch()
         VoiceSession.abandonFocus(this)
         if (prefs.voiceBluetooth) VoiceSession.routeToBluetooth(this, false)

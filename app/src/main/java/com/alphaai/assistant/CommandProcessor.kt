@@ -58,28 +58,28 @@ class CommandProcessor(private val context: Context) {
             matches(text, "mute", "كتم الصوت", "اكتم الصوت", "سايلنت") ->
                 adjustVolume(0, ar)
 
-            matches(text, "play", "pause", "شغل الاغنية", "شغّل الأغنية", "وقف الاغنية", "وقّف الأغنية", "بلاي", "بوز") ->
+            matches(text, "play music", "pause music", "شغل الاغنية", "شغّل الأغنية", "شغل اغنية", "وقف الاغنية", "وقّف الأغنية", "بلاي", "بوز") ->
                 mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, ar,
                     if (ar) "تم ▶️⏸️" else "Done ▶️⏸️")
 
-            matches(text, "next song", "next track", "الاغنية اللي بعدها", "الأغنية اللي بعدها", "التالي") ->
+            matches(text, "next song", "next track", "الاغنية اللي بعدها", "الأغنية اللي بعدها", "اللي بعدها") ->
                 mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, ar,
                     if (ar) "التالي ⏭️" else "Next ⏭️")
 
-            matches(text, "previous song", "previous track", "الاغنية اللي قبلها", "الأغنية اللي قبلها", "السابق") ->
+            matches(text, "previous song", "previous track", "الاغنية اللي قبلها", "الأغنية اللي قبلها", "اللي قبلها") ->
                 mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, ar,
                     if (ar) "السابق ⏮️" else "Previous ⏮️")
 
             matches(text, "battery", "البطارية", "الشحن", "بطاريتي") ->
                 Result(true, batteryStatus(ar))
 
-            matches(text, "free storage", "storage left", "المساحة الفاضية", "المساحة", "مساحة الموبايل") ->
+            matches(text, "free storage", "storage left", "المساحة الفاضية", "مساحة الموبايل", "مساحة التخزين") ->
                 Result(true, storageStatus(ar))
 
-            matches(text, "free ram", "ram", "الرام", "الرام الفاضية", "الذاكرة") ->
+            matches(text, "free ram", "الرام الفاضية", "فاضل كام رام", "الرامات") ->
                 Result(true, ramStatus(ar))
 
-            matches(text, "network", "internet status", "النت شغال", "فيه نت", "حالة النت", "الانترنت") ->
+            matches(text, "network status", "internet status", "النت شغال", "فيه نت", "حالة النت", "فيه انترنت") ->
                 Result(true, networkStatus(ar))
 
             matches(text, "app version", "your version", "اصدارك", "إصدارك", "انت اصدار كام") ->
@@ -88,7 +88,7 @@ class CommandProcessor(private val context: Context) {
             matches(text, "which model", "active model", "النموذج الشغال", "الموديل الشغال", "شغال بأي نموذج") ->
                 Result(true, activeModelStatus(ar))
 
-            matches(text, "open camera", "الكاميرا", "افتح الكاميرا", "افتحي الكاميرا", "هات صورة", "صورني") ->
+            matches(text, "open camera", "افتح الكاميرا", "افتحي الكاميرا", "هات صورة", "صورني") ->
                 launchIntent(
                     Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),
                     ar, "فتحت الكاميرا 📷", "Opening the camera 📷"
@@ -110,7 +110,7 @@ class CommandProcessor(private val context: Context) {
                 openPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS,
                     if (ar) "فتحت إعدادات عدم الإزعاج" else "Opening Do Not Disturb settings")
 
-            matches(text, "airplane mode", "وضع الطيران", "الطيران") ->
+            matches(text, "airplane mode", "وضع الطيران") ->
                 openPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS,
                     if (ar) "فتحت إعدادات وضع الطيران" else "Opening airplane mode settings")
 

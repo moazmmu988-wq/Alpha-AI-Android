@@ -86,6 +86,17 @@ object CrashLogger {
         if (f.exists()) f.readText().trim().ifBlank { null } else null
     }.getOrNull()
 
+    /**
+     * True when the leftover breadcrumb was written before a RISKY native
+     * operation (model load/inference). Download breadcrumbs are excluded:
+     * swiping the app away mid-download is normal and must not block models.
+     */
+    fun breadcrumbIsNativeRisk(context: Context): Boolean {
+        val text = rawBreadcrumb(context) ?: return false
+        return text.contains("loading model") || text.contains("running inference") ||
+            text.contains("warmup")
+    }
+
     /** Model id (m0..m3) mentioned in the breadcrumb, if any. */
     fun breadcrumbModelId(context: Context): String? {
         val text = rawBreadcrumb(context) ?: return null
@@ -127,7 +138,7 @@ object CrashLogger {
         if (crash != null) return crash
 
         val breadcrumb = rawBreadcrumb(context) ?: return null
-        val modelId = breadcrumbModelId(context)
+        val modelId = if (breadcrumbIsNativeRisk(context)) breadcrumbModelId(context) else null
         return buildString {
             append("The app was closed by the system during its last run ")
             append("(no Java crash - usually low memory or a native crash).\n\n")

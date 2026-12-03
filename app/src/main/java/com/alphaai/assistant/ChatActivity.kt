@@ -450,8 +450,17 @@ class ChatActivity : AppCompatActivity() {
 
     private fun observeDownloads() {
         lifecycleScope.launch {
+            val collectorStartedAt = System.currentTimeMillis()
             DownloadBus.state.collect { state ->
                 if (state == null) return@collect
+                // The bus replays its last value to every new collector -
+                // ignore terminal states published before this screen opened
+                // (stale "download finished" events from an older session).
+                if (state.status != DownloadBus.Status.RUNNING &&
+                    state.publishedAt < collectorStartedAt - 2000
+                ) {
+                    return@collect
+                }
                 if (downloadDialog?.isShowing == true) {
                     downloadProgress?.progress =
                         ((state.bytesDone * 1000L) / maxOf(state.bytesTotal, 1)).toInt()
@@ -819,7 +828,9 @@ class ChatActivity : AppCompatActivity() {
     override fun onDestroy() {
         speechRecognizer?.destroy()
         if (VoiceManager.listener === chatVoiceListener) {
-            VoiceManager.listener = null
+            // Hand the speech listener back to background mode when it is on,
+            // otherwise its mic stays closed until the watchdog fires.
+            VoiceManager.listener = AssistantService.instance
         }
         super.onDestroy()
     }

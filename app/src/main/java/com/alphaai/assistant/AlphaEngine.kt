@@ -316,7 +316,8 @@ object AlphaEngine {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        val budget = info.availMem - model.totalBytes - SAFETY_MARGIN
+        // mmap working set (~40% of the file), not the whole file
+        val budget = info.availMem - (model.totalBytes * 0.40).toLong() - SAFETY_MARGIN
         val options = listOf(4096, 2048, 1024, 512)
         return options.firstOrNull { it <= cap && kvEstimate(it) <= budget } ?: 512.coerceAtMost(cap)
     }

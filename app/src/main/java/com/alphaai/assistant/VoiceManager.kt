@@ -221,7 +221,8 @@ object VoiceManager {
                 speaking = false
                 notifyDone()
                 // Fall back to Android TTS so the reply is still heard
-                speakAndroid(context, text, true, 1.0f, 1.0f)
+                // (TextToSpeech must be called on the main thread).
+                mainHandler.post { speakAndroid(context, text, true, 1.0f, 1.0f) }
             }
         }
     }

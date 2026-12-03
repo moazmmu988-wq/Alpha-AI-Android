@@ -57,10 +57,14 @@ class AssistantService : Service(), VoiceManager.Listener {
         }
     }
 
+    /** Watchdog must outlive the longest possible generation, or the mic
+     *  reopens while the model is still thinking and double-handles speech. */
+    private fun watchdogMs(): Long = (prefs.genTimeoutSec + 60) * 1000L
+
     private fun setBusy() {
         busy = true
         handler.removeCallbacks(busyWatchdog)
-        handler.postDelayed(busyWatchdog, 120_000)
+        handler.postDelayed(busyWatchdog, watchdogMs())
     }
 
     private fun clearBusy() {
@@ -70,6 +74,7 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     override fun onCreate() {
         super.onCreate()
+        instance = this
         prefs = Prefs(this)
         commands = CommandProcessor(this)
         modelManager = ModelManager(this, prefs)
@@ -319,10 +324,13 @@ class AssistantService : Service(), VoiceManager.Listener {
             stopSelf()
             return
         }
+        // Audible cue: the mic is open again
+        if (prefs.listeningBeep) VoiceManager.beep()
         scheduleRelisten(300)
     }
 
     override fun onDestroy() {
+        instance = null
         active = false
         clearBusy()
         prefs.backgroundListening = false
@@ -334,6 +342,11 @@ class AssistantService : Service(), VoiceManager.Listener {
     }
 
     companion object {
+        /** Live instance so a closing chat can hand the speech listener back. */
+        @Volatile
+        var instance: AssistantService? = null
+            private set
+
         const val ACTION_STOP = "com.alphaai.assistant.action.STOP_LISTENING"
         private const val CHANNEL_ID = "background_listening"
         private const val NOTIF_ID = 4201

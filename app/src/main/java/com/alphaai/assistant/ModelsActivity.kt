@@ -67,11 +67,13 @@ class ModelsActivity : AppCompatActivity() {
     }
 
     private fun refreshStorage() {
+        val active = modelManager.activeModel()?.displayName ?: "none"
         binding.storageText.text =
             "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())} · " +
                 "Free: ${ModelCatalog.formatSize(modelManager.freeBytes())}. " +
                 "This phone has ${ModelCatalog.formatSize(deviceRamBytes())} RAM - " +
                 "recommended: ${ModelCatalog.modelById(recommendedId)?.displayName}. " +
+                "Active model: $active. " +
                 "One model works with all characters."
     }
 
@@ -136,8 +138,14 @@ class ModelsActivity : AppCompatActivity() {
                 val model = ModelCatalog.modelById(row.targetId)!!
                 holder.name.text = model.displayName
                 holder.size.text = ModelCatalog.formatSize(model.totalBytes)
-                holder.badge.visibility =
-                    if (model.id == recommendedId) View.VISIBLE else View.GONE
+                // Badge: Recommended / Fits / Too heavy for this phone's RAM
+                val fits = AlphaEngine.modelFitsDevice(this@ModelsActivity, model)
+                holder.badge.visibility = View.VISIBLE
+                holder.badge.text = when {
+                    model.id == recommendedId -> "Recommended"
+                    fits -> "Fits ✓"
+                    else -> "Too heavy ⚠️"
+                }
                 val isActive = prefs.activeModelId == model.id
                 holder.activeButton.visibility = if (downloaded) View.VISIBLE else View.GONE
                 holder.activeButton.text = if (isActive) "Active ✓" else "Set active"

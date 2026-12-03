@@ -16,7 +16,9 @@ object DownloadBus {
         val bytesDone: Long,
         val bytesTotal: Long,
         val status: Status,
-        val error: String? = null
+        val error: String? = null,
+        /** When this state was published - lets collectors ignore stale replays. */
+        val publishedAt: Long = System.currentTimeMillis()
     )
 
     enum class Status { RUNNING, DONE, ERROR, CANCELLED }

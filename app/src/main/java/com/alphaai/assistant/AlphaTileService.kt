@@ -26,9 +26,12 @@ class AlphaTileService : TileService() {
 
     private fun refresh() {
         qsTile?.let { tile ->
-            tile.state = if (Prefs(this).backgroundListening) Tile.STATE_ACTIVE
-            else Tile.STATE_INACTIVE
+            val on = Prefs(this).backgroundListening
+            tile.state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
             tile.label = "Alpha listening"
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                tile.subtitle = if (on) "On - mic live" else "Off"
+            }
             tile.updateTile()
         }
     }

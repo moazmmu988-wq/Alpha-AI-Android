@@ -49,7 +49,7 @@ class DownloadService : Service() {
                 // app if a started foreground service does not call
                 // startForeground within a few seconds (this was a real crash
                 // when the Wi-Fi-only gate returned early).
-                runCatching { startForegroundWithProgress("Preparing download…", 0, 0) }
+                runCatching { startForegroundWithProgress("models", 0, 0) }
                 val target = intent.getStringExtra(EXTRA_TARGET) ?: return START_NOT_STICKY
                 if (DownloadBus.isBusy()) {
                     DownloadBus.enqueue(target)

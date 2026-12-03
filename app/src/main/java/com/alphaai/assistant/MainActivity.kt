@@ -46,7 +46,7 @@ class MainActivity : AppCompatActivity() {
             }
 
         // Hero buttons
-        binding.startChatButton.setOnClickListener { openChat(Persona.KITTY) }
+        binding.startChatButton.setOnClickListener { openChat(defaultPersona()) }
         binding.downloadModelsButton.setOnClickListener {
             startActivity(Intent(this, ModelsActivity::class.java))
         }
@@ -61,14 +61,47 @@ class MainActivity : AppCompatActivity() {
 
         // Bottom navigation
         binding.navHome.setOnClickListener { /* already here */ }
-        binding.navChat.setOnClickListener { openChat(Persona.KITTY) }
+        binding.navChat.setOnClickListener { openChat(defaultPersona()) }
         binding.navModels.setOnClickListener {
             startActivity(Intent(this, ModelsActivity::class.java))
         }
         binding.navMore.setOnClickListener {
             startActivity(Intent(this, MoreActivity::class.java))
         }
-        binding.centerFab.setOnClickListener { openChat(Persona.KITTY) }
+        binding.centerFab.setOnClickListener { openChat(defaultPersona()) }
+
+        showWhatsNewIfNeeded()
+
+        // Optional: open straight into chat on app start (back lands here)
+        if (prefs.startScreen == "chat") {
+            openChat(defaultPersona())
+        }
+    }
+
+    private fun defaultPersona(): Persona =
+        runCatching { Persona.valueOf(prefs.defaultPersona) }.getOrDefault(Persona.KITTY)
+
+    /** Once per version: a short what's-new dialog after an update. */
+    private fun showWhatsNewIfNeeded() {
+        val version = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        }.getOrDefault("")
+        if (version.isEmpty() || prefs.whatsNewShownFor == version) return
+        prefs.whatsNewShownFor = version
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Alpha AI $version 🎉")
+            .setMessage(
+                "جديد في النسخة دي:\n" +
+                    "• إصلاح كراش التحميل والرام\n" +
+                    "• أوامر صوتية جديدة كتير (صوت، موسيقى، بطارية، مساحة...)\n" +
+                    "• الشات بقى فيه قائمة خيارات واقتراحات وتاريخ للرسايل\n" +
+                    "• إعدادات أكتر للمحرك والصوت والثيم\n" +
+                    "• وضع الخلفية بقى أذكى وآمن\n\n" +
+                    "New in this version: crash fixes, 23 new voice commands, " +
+                    "chat options menu, engine & voice settings, smarter background mode."
+            )
+            .setPositiveButton("تمام") { _, _ -> }
+            .show()
     }
 
     /**
@@ -79,8 +112,12 @@ class MainActivity : AppCompatActivity() {
     private fun showCrashReportIfAny() {
         val report = CrashLogger.pendingReport(this) ?: return
         // Block the model that was loading/running when the process died.
-        CrashLogger.breadcrumbModelId(this)?.let {
-            CrashLogger.blockModel(this, it, "process died during this model")
+        // Only a leftover from a risky native operation earns a block -
+        // a download breadcrumb just means the user swiped the app away.
+        if (CrashLogger.breadcrumbIsNativeRisk(this)) {
+            CrashLogger.breadcrumbModelId(this)?.let {
+                CrashLogger.blockModel(this, it, "process died during this model")
+            }
         }
         val short = if (report.length > 1600) report.take(1600) + "\n…" else report
         androidx.appcompat.app.AlertDialog.Builder(this)

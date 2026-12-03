@@ -1,6 +1,7 @@
 package com.alphaai.assistant
 
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -44,10 +45,11 @@ class MoreActivity : AppCompatActivity() {
         setupLanguage()
         setupPhoneControl()
         setupExtraPrompt()
+        setupV5()
         refreshHdVoiceStatus()
 
         binding.aboutText.text =
-            "Alpha AI v4.0\nYour intelligent companion - on-device and cloud AI.\n" +
+            "Alpha AI v${appVersion()}\nYour intelligent companion - on-device and cloud AI.\n" +
                 "Kitty · Stacy · Alpha · Nexus\n" +
                 "On-device engine: llama.cpp · Neural voice: sherpa-onnx (Piper)\n" +
                 "Models from Hugging Face (Qwen2.5 family).\n" +
@@ -343,11 +345,22 @@ class MoreActivity : AppCompatActivity() {
 
     private val micPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-            if (granted) enableBackground(true) else binding.bgListeningSwitch.isChecked = false
+            if (granted) {
+                enableBackground(true)
+            } else {
+                bgSwitchGuard = true
+                binding.bgListeningSwitch.isChecked = false
+                bgSwitchGuard = false
+            }
         }
 
+    /** True while the switch is being set from code (no listener reaction). */
+    private var bgSwitchGuard = false
+
     private fun setupBackground() {
+        bgSwitchGuard = true
         binding.bgListeningSwitch.isChecked = prefs.backgroundListening
+        bgSwitchGuard = false
         binding.wakeWordSwitch.isChecked = prefs.wakeWordEnabled
         binding.wakeWordSwitch.setOnCheckedChangeListener { _, checked ->
             prefs.wakeWordEnabled = checked
@@ -358,6 +371,7 @@ class MoreActivity : AppCompatActivity() {
         binding.bgPersonaNexus.setOnClickListener { setBgPersona("NEXUS") }
         binding.bgPersonaKitty.setOnClickListener { setBgPersona("KITTY") }
         binding.bgListeningSwitch.setOnCheckedChangeListener { _, checked ->
+            if (bgSwitchGuard) return@setOnCheckedChangeListener
             if (checked) {
                 if (androidx.core.content.ContextCompat.checkSelfPermission(
                         this, android.Manifest.permission.RECORD_AUDIO
@@ -453,6 +467,205 @@ class MoreActivity : AppCompatActivity() {
     private fun refreshStorageText() {
         binding.modelsStorageText.text =
             "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())}"
+        val am = getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        binding.freeRamText.text =
+            "Free RAM now: ${ModelCatalog.formatSize(info.availMem)} of " +
+                "${ModelCatalog.formatSize(info.totalMem)}"
+        refreshBlockedText()
+    }
+
+    private fun refreshBlockedText() {
+        val blocked = CrashLogger.blockedModels(this)
+        binding.blockedModelsText.text =
+            if (blocked.isEmpty()) ""
+            else "Blocked (crashed before): " + blocked.mapNotNull {
+                ModelCatalog.modelById(it)?.displayName ?: it
+            }.joinToString(", ")
+    }
+
+    // ---------- v5 settings ----------
+
+    private fun appVersion(): String = runCatching {
+        packageManager.getPackageInfo(packageName, 0).versionName ?: "?"
+    }.getOrDefault("?")
+
+    private fun setupV5() {
+        // Engine: auto threads / auto context / warmup / history window
+        binding.autoThreadsSwitch.isChecked = prefs.autoThreads
+        binding.seekThreads.isEnabled = !prefs.autoThreads
+        binding.autoThreadsSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.autoThreads = checked
+            binding.seekThreads.isEnabled = !checked
+        }
+        binding.autoContextSwitch.isChecked = prefs.autoContext
+        binding.seekContext.isEnabled = !prefs.autoContext
+        binding.autoContextSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.autoContext = checked
+            binding.seekContext.isEnabled = !checked
+        }
+        binding.warmupSwitch.isChecked = prefs.warmupModel
+        binding.warmupSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.warmupModel = checked
+        }
+        fun historyLabel(v: Int) = "Memory: last $v turns"
+        binding.seekHistory.progress = (prefs.historyTurns - 2).coerceIn(0, 10)
+        binding.historyValue.text = historyLabel(prefs.historyTurns)
+        binding.seekHistory.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.historyTurns = p + 2
+            binding.historyValue.text = historyLabel(prefs.historyTurns)
+        })
+
+        // Voice pitch
+        fun pitchLabel(v: Float) = "Voice pitch: %.2fx".format(java.util.Locale.US, v)
+        binding.seekVoicePitch.progress = ((prefs.voicePitch - 0.5f) * 100).toInt().coerceIn(0, 150)
+        binding.voicePitchValue.text = pitchLabel(prefs.voicePitch)
+        binding.seekVoicePitch.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.voicePitch = 0.5f + p / 100f
+            binding.voicePitchValue.text = pitchLabel(prefs.voicePitch)
+        })
+        binding.speakTypedSwitch.isChecked = prefs.speakTypedReplies
+        binding.speakTypedSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.speakTypedReplies = checked
+        }
+        binding.beepSwitch.isChecked = prefs.listeningBeep
+        binding.beepSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.listeningBeep = checked
+        }
+
+        // Theme
+        fun applyTheme(mode: String) {
+            prefs.themeMode = mode
+            androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(
+                when (mode) {
+                    "dark" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+                    "light" -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+                    else -> androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+                }
+            )
+        }
+        binding.themeSystemButton.setOnClickListener { applyTheme("system") }
+        binding.themeDarkButton.setOnClickListener { applyTheme("dark") }
+        binding.themeLightButton.setOnClickListener { applyTheme("light") }
+
+        // Default persona
+        fun setDef(name: String) {
+            prefs.defaultPersona = name
+            Toast.makeText(this, "Default: $name", Toast.LENGTH_SHORT).show()
+        }
+        binding.defPersonaStacy.setOnClickListener { setDef("STACY") }
+        binding.defPersonaAlpha.setOnClickListener { setDef("ALPHA") }
+        binding.defPersonaNexus.setOnClickListener { setDef("NEXUS") }
+        binding.defPersonaKitty.setOnClickListener { setDef("KITTY") }
+
+        // Start screen
+        binding.startChatSwitch.isChecked = prefs.startScreen == "chat"
+        binding.startChatSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.startScreen = if (checked) "chat" else "home"
+        }
+
+        // Haptics
+        binding.hapticsSwitch.isChecked = prefs.hapticsEnabled
+        binding.hapticsSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.hapticsEnabled = checked
+        }
+
+        // Battery optimization exemption (keeps background mode alive)
+        binding.batteryOptButton.setOnClickListener {
+            runCatching {
+                val intent = Intent(
+                    android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS
+                ).apply {
+                    data = android.net.Uri.parse("package:$packageName")
+                }
+                startActivity(intent)
+            }.onFailure {
+                runCatching {
+                    startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                }
+            }
+        }
+
+        // Reset settings
+        binding.resetSettingsButton.setOnClickListener {
+            AlertDialog.Builder(this)
+                .setTitle("Reset all settings?")
+                .setMessage("Every setting goes back to default. Models, chats and API key are kept.")
+                .setPositiveButton("Reset") { _, _ ->
+                    prefs.resetSettings()
+                    recreate()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }
+
+        // Crash report viewer
+        binding.crashReportButton.setOnClickListener {
+            val report = CrashLogger.pendingReport(this)
+            if (report == null) {
+                Toast.makeText(this, "No crash report - everything is fine ✅", Toast.LENGTH_SHORT).show()
+            } else {
+                AlertDialog.Builder(this)
+                    .setTitle("Last crash report")
+                    .setMessage(if (report.length > 1800) report.take(1800) + "\n…" else report)
+                    .setPositiveButton("Copy") { _, _ ->
+                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                        cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
+                    }
+                    .setNegativeButton("Clear") { _, _ ->
+                        CrashLogger.clearReports(this)
+                    }
+                    .show()
+            }
+        }
+
+        // Update check (opens the releases page - newest APK is always there)
+        binding.checkUpdateButton.setOnClickListener {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        android.net.Uri.parse(
+                            "https://github.com/moazmmu988-wq/Alpha-AI-Android/releases/latest"
+                        )
+                    )
+                )
+            }
+        }
+
+        // Feedback
+        binding.feedbackButton.setOnClickListener {
+            runCatching {
+                startActivity(
+                    Intent(
+                        Intent.ACTION_VIEW,
+                        android.net.Uri.parse(
+                            "https://github.com/moazmmu988-wq/Alpha-AI-Android/issues/new"
+                        )
+                    )
+                )
+            }
+        }
+
+        // Cleanup incomplete downloads
+        binding.cleanupPartialsButton.setOnClickListener {
+            val freed = modelManager.cleanupPartials()
+            Toast.makeText(
+                this,
+                if (freed > 0) "Freed ${ModelCatalog.formatSize(freed)}"
+                else "Nothing to clean",
+                Toast.LENGTH_SHORT
+            ).show()
+            refreshStorageText()
+        }
+
+        // Unblock models
+        binding.unblockModelsButton.setOnClickListener {
+            CrashLogger.unblockAll(this)
+            refreshBlockedText()
+            Toast.makeText(this, "All models unblocked", Toast.LENGTH_SHORT).show()
+        }
     }
 
     override fun onResume() {
@@ -462,7 +675,9 @@ class MoreActivity : AppCompatActivity() {
         refreshAccessibilityStatus()
         refreshLanguageButtons()
         refreshBgPersonaButtons()
+        bgSwitchGuard = true
         binding.bgListeningSwitch.isChecked = prefs.backgroundListening
+        bgSwitchGuard = false
     }
 
 

@@ -683,7 +683,12 @@ class ChatActivity : AppCompatActivity() {
         AppLog.add("chat", "send ${text.length} chars")
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
-        val history = adapter.asTurns().dropLast(1)
+        // asTurns() already drops the typing placeholder and blank text, so
+        // the last turn here IS the message he just sent. dropLast(1) used to
+        // remove it, which sent a conversation that ended on the assistant's
+        // turn - the provider rejects that, and it rejected every later send
+        // the same way.
+        val history = adapter.asTurns()
         lifecycleScope.launch {
             startThinkingUi()
             // Function calling: the model asks for phone actions, the app runs

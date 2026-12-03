@@ -23,9 +23,62 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        prefs = Prefs(this)
+        try {
+            binding = ActivityMainBinding.inflate(layoutInflater)
+            setContentView(binding.root)
+            prefs = Prefs(this)
+            setUp()
+        } catch (t: Throwable) {
+            // Building the first screen must never close the app: show a plain
+            // screen with the share button, and keep the trace.
+            runCatching {
+                AppLog.add("app", "main screen failed: ${t.javaClass.simpleName}: ${t.message}")
+            }
+            runCatching { CrashLogger.saveCrash(this, Thread.currentThread(), t) }
+            showFallbackScreen()
+        }
+    }
+
+    /** A screen that always works, so a broken start is visible and reportable. */
+    private fun showFallbackScreen() {
+        runCatching {
+            val view = android.widget.TextView(this).apply {
+                text = "حصل خطأ والتطبيق مش قادر يفتح الشاشة الرئيسية.\n" +
+                    "دوس تحت وابعتلي السجل وأنا أصلحه."
+                textSize = 17f
+                setPadding(48, 160, 48, 48)
+            }
+            val button = android.widget.Button(this).apply {
+                text = "شارك سجل الأخطاء"
+                setOnClickListener {
+                    runCatching {
+                        val file = CrashLogger.reportFile(this@MainActivity) ?: return@setOnClickListener
+                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                            this@MainActivity, "$packageName.fileprovider", file
+                        )
+                        startActivity(
+                            Intent.createChooser(
+                                Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                },
+                                "شارك سجل الأخطاء"
+                            )
+                        )
+                    }
+                }
+            }
+            val root = android.widget.LinearLayout(this).apply {
+                orientation = android.widget.LinearLayout.VERTICAL
+                addView(view)
+                addView(button)
+            }
+            setContentView(root)
+        }
+    }
+
+    private fun setUp() {
 
         // First run: no key, no app. This screen is the only door in, because
         // the people installing this will not go looking for it later.

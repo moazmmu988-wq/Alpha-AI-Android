@@ -8,6 +8,8 @@ import android.content.Context
 import android.view.accessibility.AccessibilityManager
 import android.graphics.Path
 import android.os.Bundle
+import android.os.Looper
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 
 /**
@@ -42,6 +44,35 @@ object AccessibilityController {
         }.getOrDefault(false)
     }
 
+    /**
+     * Waits briefly for the service to (re)connect.
+     *
+     * The system drops and rebinds the accessibility service on its own (a
+     * restart, a permission toggle, memory pressure). An action that arrives
+     * in that gap used to fail with "not enabled" while the service was in
+     * fact on. This gives the binding a moment to come back before giving up.
+     * Only call it off the UI thread: it sleeps.
+     */
+    fun awaitBound(timeoutMs: Long = 900L): Boolean {
+        if (service != null) return true
+        val onUi = runCatching { Looper.myLooper() == Looper.getMainLooper() }
+            .getOrDefault(false)
+        if (onUi) return false
+        val deadline = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < deadline) {
+            if (service != null) return true
+            runCatching { Thread.sleep(50L) }
+        }
+        return service != null
+    }
+
+    /** The connected service, waiting for a rebind when it is not there yet. */
+    private fun bound(): AlphaAccessibilityService? {
+        service?.let { return it }
+        awaitBound()
+        return service
+    }
+
     fun back(): Boolean = global(AccessibilityService.GLOBAL_ACTION_BACK)
     fun home(): Boolean = global(AccessibilityService.GLOBAL_ACTION_HOME)
     fun recents(): Boolean = global(AccessibilityService.GLOBAL_ACTION_RECENTS)
@@ -57,14 +88,17 @@ object AccessibilityController {
      * the whole app down.
      */
     private fun global(action: Int): Boolean = runCatching {
-        service?.performGlobalAction(action) ?: false
+        bound()?.performGlobalAction(action) ?: false
     }.getOrDefault(false)
 
     /** Types [text] into the currently focused input field. */
     fun typeText(text: String): Boolean = runCatching { typeTextUnsafe(text) }.getOrDefault(false)
 
     private fun typeTextUnsafe(text: String): Boolean {
-        val root = service?.rootInActiveWindow ?: return false
+        val svc = bound() ?: return false
+        // rootInActiveWindow is null on the lock screen and during transitions:
+        // a null root is a normal answer, never a crash.
+        val root = svc.rootInActiveWindow ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text)
@@ -78,7 +112,7 @@ object AccessibilityController {
         runCatching { swipeUnsafe(x1, y1, x2, y2, durationMs) }.getOrDefault(false)
 
     private fun swipeUnsafe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
-        val svc = service ?: return false
+        val svc = bound() ?: return false
         val path = Path().apply {
             moveTo(x1, y1)
             lineTo(x2, y2)
@@ -92,7 +126,7 @@ object AccessibilityController {
     fun scroll(forward: Boolean): Boolean = runCatching { scrollUnsafe(forward) }.getOrDefault(false)
 
     private fun scrollUnsafe(forward: Boolean): Boolean {
-        val svc = service ?: return false
+        val svc = bound() ?: return false
         val dm = svc.resources.displayMetrics
         val cx = dm.widthPixels / 2f
         val startY = dm.heightPixels * (if (forward) 0.7f else 0.3f)

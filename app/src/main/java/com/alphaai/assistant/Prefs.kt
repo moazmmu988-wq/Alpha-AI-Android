@@ -6,8 +6,10 @@ import android.content.SharedPreferences
 /** Simple wrapper around SharedPreferences for app settings. */
 class Prefs(context: Context) {
 
+    // SafePrefs never throws: a corrupted file falls back to defaults instead
+    // of crashing the first screen after a restart.
     private val sp: SharedPreferences =
-        context.getSharedPreferences("alpha_ai_prefs", Context.MODE_PRIVATE)
+        SafePrefs.wrap(context, "alpha_ai_prefs")
 
     var apiBase: String
         get() = sp.getString(KEY_API_BASE, DEFAULT_API_BASE) ?: DEFAULT_API_BASE
@@ -29,7 +31,23 @@ class Prefs(context: Context) {
     var apiKey: String
         get() {
             val stored = sp.getString(KEY_API_KEY_ENC, "") ?: ""
-            if (stored.isNotEmpty()) return SecretStore.decrypt(stored) ?: ""
+            if (stored.isNotEmpty()) {
+                val plain = SecretStore.decrypt(stored)
+                if (plain != null) return plain
+                // Saved while the Keystore was unavailable: the value is the
+                // key itself. Seal it now and keep working - a key must never
+                // look "lost" just because it was stored unsealed.
+                if (!stored.startsWith("v1:")) {
+                    SecretStore.encrypt(stored)?.let { sealed ->
+                        sp.edit().putString(KEY_API_KEY_ENC, sealed).commit()
+                    }
+                    return stored
+                }
+                // Sealed but unreadable (Keystore key reset). Keep the bytes,
+                // say so, and never wipe them.
+                AppLog.add("keys", "stored key cannot be decrypted")
+                return ""
+            }
             // Legacy plaintext from an older build: migrate and wipe it
             val legacy = sp.getString(KEY_API_KEY, "") ?: ""
             if (legacy.isNotEmpty()) {
@@ -43,8 +61,10 @@ class Prefs(context: Context) {
         set(value) {
             val clean = value.trim()
             val encrypted = if (clean.isEmpty()) "" else SecretStore.encrypt(clean)
+            // commit(), not apply(): a crash right after saving must not lose
+            // the key, and the user must never have to type it twice.
             sp.edit().putString(KEY_API_KEY_ENC, encrypted ?: clean)
-                .remove(KEY_API_KEY).apply()
+                .remove(KEY_API_KEY).commit()
         }
 
     var apiModel: String

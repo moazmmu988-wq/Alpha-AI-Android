@@ -255,11 +255,39 @@ object AlphaEngine {
 
     /** Executes parsed actions; returns a short Egyptian status line each. */
     fun executeActions(context: Context, actions: List<Action>): List<String> {
+        // Phone control is slow and can block: never on the UI thread. If a
+        // caller is on it, the work moves to a worker with a hard timeout.
+        val onUi = runCatching { android.os.Looper.myLooper() == android.os.Looper.getMainLooper() }
+            .getOrDefault(false)
+        if (!onUi) return executeActionsNow(context, actions)
+        val future = runCatching {
+            actionExecutor.submit(java.util.concurrent.Callable { executeActionsNow(context, actions) })
+        }.getOrNull() ?: return actions.map { "⚠️ مقدرتش أنفذ ${it.verb} 🙏" }
+        return try {
+            future.get(30, java.util.concurrent.TimeUnit.SECONDS)
+        } catch (e: java.util.concurrent.TimeoutException) {
+            future.cancel(true)
+            AppLog.add("action", "text actions timed out")
+            actions.map { "⚠️ الأمر خد وقت طويل ومكملش. جرب تاني 🙏" }
+        } catch (e: Throwable) {
+            AppLog.add("action", "text actions failed: ${e.javaClass.simpleName}")
+            actions.map { "⚠️ مقدرتش أنفذ ${it.verb} 🙏" }
+        }
+    }
+
+    private val actionExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
+        Thread(r, "alpha-actions").apply { isDaemon = true }
+    }
+
+    private fun executeActionsNow(context: Context, actions: List<Action>): List<String> {
         val commands = CommandProcessor(context)
         return actions.map { action ->
             // Never let one action's failure take the app down
             runCatching { executeOne(context, commands, action) }
-                .getOrElse { "⚠️ مقدرتش أنفذ ${action.verb} 🙏" }
+                .getOrElse { e ->
+                    AppLog.add("action", "${action.verb} failed: ${e.javaClass.simpleName}")
+                    "⚠️ مقدرتش أنفذ ${action.verb} 🙏"
+                }
         }
     }
 

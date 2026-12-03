@@ -1431,7 +1431,7 @@
                         android:layout_weight="1"
                         android:layout_marginEnd="6dp"
                         android:textSize="12sp"
-                        android:text="Crash report" />
+                        android:text="شارك سجل الأخطاء" />
 
                     <Button
                         android:id="@+id/checkUpdateButton"

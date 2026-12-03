@@ -835,20 +835,8 @@ class MoreActivity : AppCompatActivity() {
                 AlertDialog.Builder(this)
                     .setTitle("Last crash report")
                     .setMessage(if (report.length > 1800) report.take(1800) + "\n…" else report)
-                    .setPositiveButton("Share") { _, _ ->
-                        // One tap to send the trace back
-                        runCatching {
-                            startActivity(
-                                Intent.createChooser(
-                                    Intent(Intent.ACTION_SEND).apply {
-                                        type = "text/plain"
-                                        putExtra(Intent.EXTRA_SUBJECT, "Alpha AI crash report")
-                                        putExtra(Intent.EXTRA_TEXT, report)
-                                    },
-                                    "Share crash report"
-                                )
-                            )
-                        }
+                    .setPositiveButton("شارك سجل الأخطاء") { _, _ ->
+                        shareCrashLog(report)
                     }
                     .setNeutralButton("Copy") { _, _ ->
                         val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -949,6 +937,35 @@ class MoreActivity : AppCompatActivity() {
             )
             .setPositiveButton("تمام", null)
             .show()
+    }
+
+    /**
+     * Shares the crash report as a real file (the whole trace + the app log),
+     * falling back to plain text if the file cannot be built.
+     */
+    private fun shareCrashLog(report: String) {
+        val file = CrashLogger.reportFile(this)
+        val chooser = if (file != null) {
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this, "$packageName.fileprovider", file
+            )
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, "Alpha AI crash log")
+                putExtra(Intent.EXTRA_TEXT, report.take(1500))
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        } else {
+            Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Alpha AI crash report")
+                putExtra(Intent.EXTRA_TEXT, report)
+            }
+        }
+        runCatching {
+            startActivity(Intent.createChooser(chooser, "شارك سجل الأخطاء"))
+        }
     }
 
     override fun onResume() {

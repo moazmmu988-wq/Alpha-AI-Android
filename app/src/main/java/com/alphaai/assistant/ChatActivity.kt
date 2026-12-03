@@ -680,6 +680,7 @@ class ChatActivity : AppCompatActivity() {
      */
     private fun chatCloud(text: String) {
         lastUserText = text
+        AppLog.add("chat", "send ${text.length} chars")
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns().dropLast(1)
@@ -746,6 +747,7 @@ class ChatActivity : AppCompatActivity() {
                     )
                 }
                 is AiClient.Result.Failed -> {
+                    AppLog.add("chat", "failed kind=${res.kind}")
                     addAiMessage(aiClient.failureLine(res))
                 }
             }

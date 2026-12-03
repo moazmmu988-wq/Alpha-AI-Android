@@ -63,6 +63,12 @@ class AiClient(private val prefs: Prefs) {
         const val KIND_REQUEST = "request"
         const val KIND_SERVER = "server"
         const val KIND_OTHER = "other"
+        /** The model answered with no text at all. */
+        const val KIND_EMPTY = "empty"
+        /** Safety / recitation filter stopped the answer. */
+        const val KIND_BLOCKED = "blocked"
+        /** The answer was cut before any text came out. */
+        const val KIND_TRUNCATED = "truncated"
 
         /** The one line a person sees when every model was busy. */
         const val BUSY_AR = "السيرفر مشغول دلوقتي، جرب بعد دقيقة."
@@ -295,6 +301,7 @@ class AiClient(private val prefs: Prefs) {
 
     private fun postOnce(key: String, bodyJson: JSONObject): Raw {
         val p = provider()
+        val askedModel = bodyJson.optString("model")
         val request = Request.Builder()
             .url(baseUrl() + "/chat/completions")
             .header("Authorization", "Bearer $key")
@@ -304,6 +311,7 @@ class AiClient(private val prefs: Prefs) {
             .build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
+            AppLog.add("api", "${p.id}/$askedModel -> ${response.code}")
             when {
                 response.code == 429 -> return Raw(
                     Result.RateLimited(response.header("Retry-After")?.toLongOrNull(), p.label),
@@ -339,10 +347,17 @@ class AiClient(private val prefs: Prefs) {
                     add(ToolCall(c.optString("id", "call_$i"), name, args))
                 }
             }
+            val finish = message?.optString("finish_reason").orEmpty()
             if (content.isBlank() && calls.isEmpty()) {
-                return Raw(
-                    Result.Failed("رد فاضي", p.label, KIND_OTHER), emptyList(), JSONArray()
-                )
+                val kind = when {
+                    finish.equals("SAFETY", true) || finish.equals("RECITATION", true) ||
+                        finish.equals("BLOCKLIST", true) -> KIND_BLOCKED
+                    finish.equals("MAX_TOKENS", true) -> KIND_TRUNCATED
+                    finish.isBlank() -> KIND_EMPTY
+                    else -> KIND_EMPTY
+                }
+                AppLog.add("api", "empty reply finish=$finish")
+                return Raw(Result.Failed("رد فاضي ($finish)", p.label, kind), emptyList(), JSONArray())
             }
             return Raw(Result.Ok(content, p.label), calls, callsJson)
         }
@@ -362,7 +377,10 @@ class AiClient(private val prefs: Prefs) {
     fun failureLine(res: Result.Failed): String = when (res.kind) {
         KIND_BADKEY -> "المفتاح مرفوض أو ملغي. اعمله تاني وحطه من جديد."
         KIND_MODEL -> "اسم الموديل مش موجود عند المزوّد. اختار موديل من القائمة."
-        KIND_REQUEST -> "الطلب اترفض (مشكلة في التطبيق). جرب تاني."
+        KIND_REQUEST -> "الموديل مش فاهم الطلب ده. جرب تكتبه بطريقة تانية."
+        KIND_EMPTY -> "الموديل مردش بأي كلام. جرب تبعت الرسالة تاني."
+        KIND_BLOCKED -> "الموديل رفض يرد على الرسالة دي. جرب تصيغها بطريقة تانية."
+        KIND_TRUNCATED -> "الرد اتقطع قبل ما يبدأ. جرب رسالة أقصر."
         KIND_SERVER -> BUSY_AR
         KIND_NETWORK -> "مفيش نت. اتأكد من الواي فاي أو البيانات."
         else -> "الرد ما وصلش. جرب تاني بعد شوية."

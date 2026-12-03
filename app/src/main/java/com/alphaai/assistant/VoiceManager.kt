@@ -66,11 +66,18 @@ object VoiceManager {
     var manualVoiceName: String? = null
 
     fun init(context: Context) {
-        if (tts == null) {
-            tts = TextToSpeech(context.applicationContext) { status ->
+        if (tts != null) return
+        // A broken or missing system TTS engine throws from the constructor on
+        // some devices. A voice is a nice-to-have: the app must open without it.
+        tts = runCatching {
+            TextToSpeech(context.applicationContext) { status ->
                 ttsReady = status == TextToSpeech.SUCCESS
+                if (status != TextToSpeech.SUCCESS) {
+                    AppLog.add("voice", "tts init failed: $status")
+                }
             }
-        }
+        }.getOrNull()
+        if (tts == null) AppLog.add("voice", "tts unavailable")
     }
 
 
@@ -261,7 +268,12 @@ object VoiceManager {
         notifyStart()
         scope.launch {
             try {
+                // A native model load can kill the process without an exception.
+                // The breadcrumb names it, so the next launch reports the cause
+                // instead of a mystery crash.
+                CrashLogger.breadcrumb(context, "voice: loading neural model")
                 val engine = neuralEngine(context)
+                CrashLogger.clearBreadcrumb(context)
                 val audio = withContext(Dispatchers.Default) {
                     engine.generate(text = text, sid = 0, speed = speed)
                 }

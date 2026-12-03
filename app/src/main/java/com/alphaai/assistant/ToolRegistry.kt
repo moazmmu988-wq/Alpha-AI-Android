@@ -1,8 +1,13 @@
 package com.alphaai.assistant
 
 import android.content.Context
+import android.os.Looper
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.concurrent.Callable
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 
 /**
  * Every phone action the app can perform, declared once as a real tool.
@@ -14,6 +19,14 @@ import org.json.JSONObject
  * one row - not a new branch in three files.
  */
 object ToolRegistry {
+
+    /** One worker for device actions: they run in order, never on the UI thread. */
+    private val actionExecutor = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "alpha-action").apply { isDaemon = true }
+    }
+
+    /** A stuck accessibility or intent call is abandoned after this long. */
+    private const val ACTION_TIMEOUT_SECONDS = 25L
 
     class Tool(
         val name: String,
@@ -336,11 +349,43 @@ object ToolRegistry {
 
     /** Runs one tool call through the tested command layer. */
     fun run(context: Context, name: String, args: JSONObject): String {
-        val tool = byName(name) ?: return "⚠️ أداة مش معروفة: $name"
+        // A device action talks to the accessibility service and the system UI:
+        // it can block for seconds and it must never run on the UI thread, even
+        // if a caller forgets. On the UI thread it is handed to a worker with a
+        // hard timeout, so a stuck action cannot freeze or kill the app.
+        val onUiThread = runCatching { Looper.myLooper() == Looper.getMainLooper() }
+            .getOrDefault(false)
+        if (!onUiThread) return runBlockingAction(context, name, args)
+        val future = runCatching { actionExecutor.submit(Callable { runBlockingAction(context, name, args) }) }
+            .getOrNull() ?: return "⚠️ مقدرتش أنفذ الأمر دلوقتي 🙏"
         return try {
-            val result = CommandProcessor(context).process(tool.command(argFor(tool, args)))
+            future.get(ACTION_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (e: TimeoutException) {
+            future.cancel(true)
+            AppLog.add("action", "$name timed out")
+            "⚠️ الأمر خد وقت طويل ومكملش. جرب تاني 🙏"
+        } catch (e: Throwable) {
+            AppLog.add("action", "$name failed off-thread: ${e.javaClass.simpleName}")
+            "⚠️ مقدرتش أنفذ الأمر 🙏"
+        }
+    }
+
+    /** The real action, always on a worker thread, never allowed to throw. */
+    private fun runBlockingAction(context: Context, name: String, args: JSONObject): String {
+        val tool = byName(name) ?: return "⚠️ أداة مش معروفة: $name"
+        val command = runCatching { tool.command(argFor(tool, args)) }.getOrDefault("")
+        // A breadcrumb names the exact action if the process dies inside it:
+        // a device action must never be a mystery crash.
+        CrashLogger.breadcrumb(context, "action: $name")
+        AppLog.add("action", "$name -> $command")
+        return try {
+            val result = CommandProcessor(context).process(command)
+            AppLog.add("action", "$name handled=${result.handled}")
+            CrashLogger.clearBreadcrumb(context)
             if (result.handled) "✅ ${result.reply}" else "⚠️ ${result.reply.ifBlank { tool.ar }}"
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
+            // Exception was not enough: an Error here used to close the app.
+            AppLog.add("action", "$name failed: ${e.javaClass.simpleName}: ${e.message}")
             "⚠️ مقدرتش أنفذ ${tool.ar} 🙏"
         }
     }

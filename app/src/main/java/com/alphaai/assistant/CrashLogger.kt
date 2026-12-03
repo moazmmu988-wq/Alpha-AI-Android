@@ -1,8 +1,13 @@
 package com.alphaai.assistant
 
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.widget.Toast
 import java.io.File
 import java.util.Date
 
@@ -29,47 +34,173 @@ object CrashLogger {
     @Volatile
     private var appContext: Context? = null
 
+    @Volatile
+    private var installed = false
+
+    @Volatile
+    private var dispatchStart = 0L
+    @Volatile
+    private var dispatchWhat: String? = null
+
     fun init(context: Context) {
-        appContext = context.applicationContext
-        val current = Thread.getDefaultUncaughtExceptionHandler()
-        if (current is AlphaHandler) return
-        Thread.setDefaultUncaughtExceptionHandler(
-            AlphaHandler(current, context.applicationContext)
-        )
+        val app = context.applicationContext ?: context
+        appContext = app
+        if (installed) return
+        installed = true
+        runCatching {
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler(RecoveringHandler(previous, app))
+        }
+        installSlowMessageWatch()
     }
 
-    private class AlphaHandler(
+    /**
+     * Keeps the app alive when the UI thread throws.
+     *
+     * An exception on the UI thread normally ends the process. Everything that
+     * runs there is already wrapped, so reaching this handler means something
+     * slipped through: the trace is written to a file, the user is told, the
+     * main screen comes back and the looper restarts. Three failures inside a
+     * minute means recovery is not working, and the process is allowed to die
+     * so the system can start it clean.
+     */
+    private class RecoveringHandler(
         private val previous: Thread.UncaughtExceptionHandler?,
         private val context: Context
     ) : Thread.UncaughtExceptionHandler {
+
         override fun uncaughtException(thread: Thread, error: Throwable) {
-            runCatching {
-                val text = buildString {
-                    append("Alpha AI crash report\n")
-                    append("Time: ").append(Date().toString()).append('\n')
-                    append("Device: ").append(Build.MANUFACTURER)
-                        .append(' ').append(Build.MODEL).append('\n')
-                    append("Android: ").append(Build.VERSION.RELEASE)
-                        .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
-                    append("App version: ").append(appVersion(context)).append('\n')
-                    append("Last action: ")
-                        .append(rawBreadcrumb(context) ?: "-").append('\n')
-                    append("Thread: ").append(thread.name).append('\n')
-                    append('\n')
-                    append(Log.getStackTraceString(error))
+            runCatching { saveCrash(context, thread, error) }
+            val onUi = runCatching { thread === Looper.getMainLooper()?.thread }
+                .getOrDefault(false)
+            if (onUi && allowRecovery()) {
+                runCatching {
+                    AppLog.add("crash", "recovered on UI: ${error.javaClass.simpleName}")
                 }
-                // Never let a key end up in a log file that can be shared
-                val scrubbed = text
-                    .replace(Regex("sk-[A-Za-z0-9_\\-]{8,}"), "sk-***")
-                    .replace(Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]{8,}"), "Bearer ***")
-                    .replace(Regex("(?i)(api[_-]?key=)[^&\\s\"]+"), "$1***")
-                File(context.filesDir, CRASH_FILE).writeText(scrubbed)
+                if (recoverUi(context)) return
             }
             previous?.uncaughtException(thread, error)
         }
+
+        private fun allowRecovery(): Boolean = runCatching {
+            synchronized(this) {
+                val now = System.currentTimeMillis()
+                if (now - windowStart > 60_000L) {
+                    windowStart = now
+                    crashCount = 0
+                }
+                crashCount++
+                crashCount <= 3
+            }
+        }.getOrDefault(false)
+
+        /** True when the looper is running again. */
+        private fun recoverUi(context: Context): Boolean {
+            val main = runCatching { Looper.getMainLooper() }.getOrNull() ?: return false
+            runCatching {
+                Handler(main).post {
+                    runCatching {
+                        Toast.makeText(
+                            context,
+                            "حصل خطأ بسيط، رجعتك للشاشة الرئيسية 🙏",
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                    runCatching {
+                        context.startActivity(
+                            Intent(context, MainActivity::class.java).addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                                    Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                        )
+                    }
+                }
+            }
+            // The UI thread left Looper.loop() when the exception was thrown,
+            // so enter it again: the queued "go back to the main screen" runs
+            // and the app stays usable.
+            while (allowRecovery()) {
+                try {
+                    Looper.loop()
+                    return true
+                } catch (t: Throwable) {
+                    runCatching { saveCrash(context, Thread.currentThread(), t) }
+                    runCatching {
+                        AppLog.add("crash", "repeated: ${t.javaClass.simpleName}: ${t.message}")
+                    }
+                }
+            }
+            runCatching { AppLog.add("crash", "giving up after repeated crashes") }
+            return false
+        }
+
+        private companion object {
+            /** Crashes inside the current window, used to stop a recovery loop. */
+            var crashCount = 0
+            var windowStart = 0L
+        }
     }
 
-    private fun appVersion(context: Context): String = runCatching {
+    /** Writes the full report for [error]; never throws. */
+    internal fun saveCrash(context: Context, thread: Thread, error: Throwable) {
+        runCatching {
+            val text = buildString {
+                append("Alpha AI crash report\n")
+                append("Time: ").append(Date().toString()).append('\n')
+                append("Device: ").append(Build.MANUFACTURER)
+                    .append(' ').append(Build.MODEL).append('\n')
+                append("Android: ").append(Build.VERSION.RELEASE)
+                    .append(" (API ").append(Build.VERSION.SDK_INT).append(")\n")
+                append("App version: ").append(appVersion(context)).append('\n')
+                append("Last action: ")
+                    .append(rawBreadcrumb(context) ?: "-").append('\n')
+                append("\n--- last app log lines ---\n")
+                append(AppLog.dump()).append('\n')
+                append("--- end of log ---\n")
+                append("Thread: ").append(thread.name).append('\n')
+                append('\n')
+                append(Log.getStackTraceString(error))
+            }
+            File(context.filesDir, CRASH_FILE).writeText(scrub(text))
+        }
+    }
+
+    /** Removes anything that looks like a credential before it is shared. */
+    internal fun scrub(text: String): String = text
+        .replace(Regex("sk-[A-Za-z0-9_\\-]{8,}"), "sk-***")
+        .replace(Regex("AQ\\.[A-Za-z0-9_\\-]{8,}"), "AQ.***")
+        .replace(Regex("AIza[A-Za-z0-9_\\-]{10,}"), "AIza***")
+        .replace(Regex("(?i)bearer\\s+[A-Za-z0-9._\\-]{8,}"), "Bearer ***")
+        .replace(Regex("(?i)(api[_-]?key=)[^&\\s\"]+"), "$1***")
+
+    /**
+     * Last-resort diagnostics for the UI thread: any single message that keeps
+     * it busy for over 1.5s is written to the log, so a frozen screen can be
+     * traced to the work that blocked it even when nothing throws.
+     */
+    private fun installSlowMessageWatch() {
+        runCatching {
+            val main = Looper.getMainLooper() ?: return
+            main.setMessageLogging { line ->
+                runCatching {
+                    if (line == null) return@runCatching
+                    val now = SystemClock.uptimeMillis()
+                    if (line.startsWith(">>>>> Dispatching")) {
+                        dispatchStart = now
+                        dispatchWhat = line
+                    } else if (line.startsWith("<<<<< Finished")) {
+                        val took = now - dispatchStart
+                        if (took > 1_500L) {
+                            AppLog.add("ui", "main thread busy ${took}ms: ${dispatchWhat?.takeLast(70)}")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    internal fun appVersion(context: Context): String = runCatching {
         context.packageManager.getPackageInfo(context.packageName, 0).versionName ?: "?"
     }.getOrDefault("?")
 
@@ -160,6 +291,17 @@ object CrashLogger {
             append(" (API ").append(Build.VERSION.SDK_INT).append(")")
             append(", app v").append(appVersion(context))
         }
+    }
+
+    /** The report as a real file, so "share" sends the whole trace. */
+    fun reportFile(context: Context): File? {
+        val report = pendingReport(context) ?: return null
+        return runCatching {
+            val dir = File(context.cacheDir, "logs").apply { mkdirs() }
+            val file = File(dir, "alpha-ai-crash.txt")
+            file.writeText(report + "\n\n--- full app log ---\n" + AppLog.dump())
+            file
+        }.getOrNull()
     }
 
     fun clearReports(context: Context) {

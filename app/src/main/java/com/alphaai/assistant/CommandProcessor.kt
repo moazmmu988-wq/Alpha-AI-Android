@@ -31,6 +31,30 @@ class CommandProcessor(private val context: Context) {
         val retryText: String? = null
     )
 
+    /**
+     * Opens a screen for the user, safely.
+     *
+     * Two things used to kill the app here: starting an activity from a
+     * service context without FLAG_ACTIVITY_NEW_TASK (a hard framework
+     * exception), and an intent no installed app can handle. Both are ordinary
+     * situations - a phone with no dialer app, a locked-down OEM ROM - and
+     * both now come back as a plain Arabic "could not open it" line.
+     */
+    private fun launch(intent: Intent): Boolean = runCatching {
+        if (context !is android.app.Activity) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        if (intent.resolveActivity(context.packageManager) == null) {
+            AppLog.add("intent", "no handler for ${intent.action}")
+            return false
+        }
+        context.startActivity(intent)
+        true
+    }.getOrElse { e ->
+        AppLog.add("intent", "launch failed: ${e.javaClass.simpleName}: ${e.message}")
+        false
+    }
+
     fun process(rawInput: String): Result = try {
         processUnsafe(rawInput)
     } catch (e: Throwable) {
@@ -376,7 +400,7 @@ class CommandProcessor(private val context: Context) {
                 android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
                 android.net.Uri.parse("package:${context.packageName}")
             ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             return Result(
                 true, if (ar) "محتاج إذن تعديل الإعدادات مرة واحدة - فتحتلك الصفحة، فعله وقولي تاني."
                 else "I need the modify-settings permission once - the page is open, allow it and ask again."
@@ -489,7 +513,7 @@ class CommandProcessor(private val context: Context) {
     private fun launchIntent(intent: Intent, ar: Boolean, arReply: String, enReply: String): Result =
         runCatching {
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) arReply else enReply)
         }.getOrElse {
             Result(true, if (ar) "مقدرتش أفتحها دلوقتي" else "Couldn't open that right now")
@@ -643,7 +667,7 @@ class CommandProcessor(private val context: Context) {
                 val label = pm.getApplicationLabel(match).toString()
                 val intent = pm.getLaunchIntentForPackage(match.packageName)!!
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                launch(intent)
                 Result(true, if (ar) "فتحت $label ✅" else "Opening $label ✅")
             }
         } catch (e: Exception) {
@@ -766,7 +790,7 @@ class CommandProcessor(private val context: Context) {
                 .putExtra(AlarmClock.EXTRA_MINUTES, minute)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) "بضبط المنبه على $hour:${"%02d".format(minute)} ⏰" else "Setting an alarm for $hour:${"%02d".format(minute)} ⏰")
         } catch (e: Exception) {
             Result(true, if (ar) "مفيش تطبيق منبه متاح" else "No clock app available for alarms")
@@ -783,7 +807,7 @@ class CommandProcessor(private val context: Context) {
                 .putExtra(AlarmClock.EXTRA_LENGTH, seconds)
                 .putExtra(AlarmClock.EXTRA_SKIP_UI, false)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) "بضبط مؤقت $seconds ثانية ⏱️" else "Setting a timer for $seconds seconds ⏱️")
         } catch (e: Exception) {
             Result(true, if (ar) "مفيش تطبيق ساعة متاح للمؤقت" else "No clock app available for timers")
@@ -802,7 +826,7 @@ class CommandProcessor(private val context: Context) {
                     System.currentTimeMillis() + 60 * 60 * 1000
                 )
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) "فتحت التقويم عشان تحفظ التذكير 📅" else "Opening your calendar to save the reminder 📅")
         } catch (e: Exception) {
             Result(true, if (ar) "مفيش تطبيق تقويم متاح" else "No calendar app available")
@@ -816,7 +840,7 @@ class CommandProcessor(private val context: Context) {
                 putExtra("sms_body", raw)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) "فتحت تطبيق الرسايل ✉️" else "Opening your messaging app ✉️")
         } catch (e: Exception) {
             Result(true, if (ar) "مفيش تطبيق رسايل متاح" else "No messaging app available")
@@ -835,7 +859,7 @@ class CommandProcessor(private val context: Context) {
                 Result(true, if (ar) "واتساب مش متسطب على الموبايل" else "WhatsApp is not installed")
             } else {
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                launch(intent)
                 Result(true, if (ar) "فتحت واتساب ✅" else "Opening WhatsApp ✅")
             }
         } catch (e: Exception) {
@@ -852,13 +876,13 @@ class CommandProcessor(private val context: Context) {
             val intent = Intent(Intent.ACTION_WEB_SEARCH)
                 .putExtra(SearchManager.QUERY, query)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, if (ar) "ببحث عن \"$query\" 🔎" else "Searching for \"$query\" 🔎")
         } catch (e: Exception) {
             try {
                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.google.com/search?q=" + Uri.encode(query)))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                context.startActivity(intent)
+                launch(intent)
                 Result(true, if (ar) "ببحث عن \"$query\" 🔎" else "Searching for \"$query\" 🔎")
             } catch (e2: Exception) {
                 Result(true, if (ar) "مفيش متصفح متاح للبحث" else "No browser available for search")
@@ -869,7 +893,7 @@ class CommandProcessor(private val context: Context) {
     private fun openPanel(action: String, reply: String): Result {
         return try {
             val intent = Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            context.startActivity(intent)
+            launch(intent)
             Result(true, reply)
         } catch (e: Exception) {
             Result(true, "Couldn't open that panel")
@@ -881,7 +905,7 @@ class CommandProcessor(private val context: Context) {
     private fun dial(number: String) {
         val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$number"))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        context.startActivity(intent)
+        launch(intent)
     }
 
     private fun findContactNumber(name: String): String? {

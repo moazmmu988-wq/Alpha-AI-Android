@@ -293,13 +293,24 @@ object CrashLogger {
         }
     }
 
-    /** The report as a real file, so "share" sends the whole trace. */
+    /**
+     * The diagnostics as a real file, so "share" sends everything.
+     *
+     * A crash report when the last run ended badly; otherwise the current app
+     * log, which is what a wrong reply (a rejected request, a failed action)
+     * leaves behind. Either way there is a file to send: without this, a bug
+     * that does not crash produced nothing the user could hand over.
+     */
     fun reportFile(context: Context): File? {
-        val report = pendingReport(context) ?: return null
+        val report = pendingReport(context)
+            ?: "No crash was recorded in this run.\n"
         return runCatching {
             val dir = File(context.cacheDir, "logs").apply { mkdirs() }
             val file = File(dir, "alpha-ai-crash.txt")
-            file.writeText(report + "\n\n--- full app log ---\n" + AppLog.dump())
+            file.writeText(
+                report + "\n\n--- full app log ---\n" + AppLog.dump() +
+                    "\n--- end of log ---\n"
+            )
             file
         }.getOrNull()
     }

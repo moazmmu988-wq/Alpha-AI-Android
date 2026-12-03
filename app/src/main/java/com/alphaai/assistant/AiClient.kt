@@ -70,6 +70,12 @@ class AiClient(private val prefs: Prefs) {
         /** The answer was cut before any text came out. */
         const val KIND_TRUNCATED = "truncated"
 
+        /** Upper bound on one turn, so a long chat cannot blow the request. */
+        private const val MAX_TURN_CHARS = 6_000
+
+        /** Upper bound on the whole conversation sent in one request. */
+        private const val MAX_BODY_CHARS = 24_000
+
         /** The one line a person sees when every model was busy. */
         const val BUSY_AR = "السيرفر مشغول دلوقتي، جرب بعد دقيقة."
     }
@@ -99,11 +105,47 @@ class AiClient(private val prefs: Prefs) {
      */
     private fun messagesFrom(systemPrompt: String, history: List<ChatTurn>): JSONArray {
         val messages = JSONArray()
-        messages.put(JSONObject().put("role", "system").put("content", systemPrompt))
-        val turns = history.takeLast(14)
-        turns.forEach { messages.put(JSONObject().put("role", it.role).put("content", it.content)) }
-        if (turns.none { it.role == "user" }) {
-            messages.put(JSONObject().put("role", "user").put("content", "مرحبا"))
+        val sys = systemPrompt.trim()
+        if (sys.isNotEmpty()) {
+            messages.put(JSONObject().put("role", "system").put("content", sys))
+        }
+
+        // Normalise the conversation before it leaves the phone.
+        //
+        // The provider rejects a body it cannot map, and its 400 does not say
+        // which turn is wrong. The screen can produce two assistant bubbles in
+        // a row (one per tool result), an empty text, or a history that starts
+        // with an answer - each of those used to poison every later request,
+        // because history is saved and rebuilt on each send. So: drop empty
+        // text, merge consecutive turns with the same role, make it open and
+        // end with the user, and cap the size of each turn.
+        val merged = ArrayList<Pair<String, String>>()
+        history.takeLast(20).forEach { turn ->
+            val text = turn.content.trim()
+            if (text.isEmpty()) return@forEach
+            val role = if (turn.role.equals("user", true)) "user" else "assistant"
+            val last = merged.lastOrNull()
+            if (last != null && last.first == role) {
+                merged[merged.size - 1] = role to (last.second + "\n" + text)
+            } else {
+                merged.add(role to text)
+            }
+        }
+        while (merged.isNotEmpty() && merged.first().first == "assistant") merged.removeAt(0)
+        while (merged.isNotEmpty() && merged.last().first == "assistant") {
+            merged.removeAt(merged.size - 1)
+        }
+        if (merged.isEmpty()) merged.add("user" to "مرحبا")
+        // A very long chat is a rejected request too: keep the newest turns
+        // until the body is a size every model accepts.
+        while (merged.size > 1 && merged.sumOf { it.second.length } > MAX_BODY_CHARS) {
+            merged.removeAt(0)
+        }
+
+        merged.takeLast(14).forEach { (role, text) ->
+            messages.put(
+                JSONObject().put("role", role).put("content", text.take(MAX_TURN_CHARS))
+            )
         }
         return messages
     }
@@ -249,11 +291,23 @@ class AiClient(private val prefs: Prefs) {
 
             // Second round: hand the results back so the model answers in
             // words. No tools this time - it has to speak.
+            val saidText = (first.result as Result.Ok).text.trim()
+            val callsJson = if (first.raw.length() > 0) first.raw else JSONArray().apply {
+                first.calls.forEachIndexed { i, c ->
+                    put(
+                        JSONObject().put("id", c.id).put("type", "function")
+                            .put(
+                                "function",
+                                JSONObject().put("name", c.name).put("arguments", c.args.toString())
+                            )
+                    )
+                }
+            }
             messages.put(
                 JSONObject()
                     .put("role", "assistant")
-                    .put("content", (first.result as Result.Ok).text)
-                    .put("tool_calls", first.raw)
+                    .put("content", saidText)
+                    .put("tool_calls", callsJson)
             )
             first.calls.forEachIndexed { index, call ->
                 messages.put(
@@ -311,7 +365,7 @@ class AiClient(private val prefs: Prefs) {
             .build()
         client.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
-            AppLog.add("api", "${p.id}/$askedModel -> ${response.code}")
+            AppLog.add("api", "${p.id}/$askedModel -> ${response.code} ${rolesOf(bodyJson)}")
             when {
                 response.code == 429 -> return Raw(
                     Result.RateLimited(response.header("Retry-After")?.toLongOrNull(), p.label),
@@ -322,6 +376,11 @@ class AiClient(private val prefs: Prefs) {
                     emptyList(), JSONArray()
                 )
                 !response.isSuccessful -> {
+                    // The provider names the exact field and index in this
+                    // body ("contents[3].parts[0]"). It is the only way to fix
+                    // a 400 instead of guessing, so it goes to the app log,
+                    // which the shared crash file carries.
+                    AppLog.add("api", "HTTP ${response.code} body: ${text.take(900)}")
                     val message = shortError(text)
                     val kind = kindOf(response.code, message)
                     return Raw(
@@ -362,6 +421,20 @@ class AiClient(private val prefs: Prefs) {
             return Raw(Result.Ok(content, p.label), calls, callsJson)
         }
     }
+
+    /** The role sequence sent, so a rejected body can be read from the log. */
+    private fun rolesOf(body: JSONObject): String = runCatching {
+        val arr = body.optJSONArray("messages") ?: return "no messages"
+        (0 until arr.length()).joinToString(",") { i ->
+            when (arr.optJSONObject(i)?.optString("role")) {
+                "user" -> "u"
+                "assistant" -> "a"
+                "system" -> "s"
+                "tool" -> "t"
+                else -> "?"
+            }
+        }
+    }.getOrDefault("?")
 
     /** Kept for older call sites: the reply, or a readable failure line. */
     suspend fun chat(history: List<ChatTurn>, systemPrompt: String): String =

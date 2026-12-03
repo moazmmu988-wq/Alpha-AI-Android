@@ -826,28 +826,26 @@ class MoreActivity : AppCompatActivity() {
             startActivity(Intent(this, DiagnosticsActivity::class.java))
         }
 
-        // Crash report viewer
+        // Crash report / log viewer. Always offers a file: a wrong reply leaves
+        // no crash, and that log is what explains it.
         binding.crashReportButton.setOnClickListener {
             val report = CrashLogger.pendingReport(this)
-            if (report == null) {
-                Toast.makeText(this, "No crash report - everything is fine ✅", Toast.LENGTH_SHORT).show()
-            } else {
-                AlertDialog.Builder(this)
-                    .setTitle("Last crash report")
-                    .setMessage(if (report.length > 1800) report.take(1800) + "\n…" else report)
-                    .setPositiveButton("شارك سجل الأخطاء") { _, _ ->
-                        shareCrashLog(report)
-                    }
-                    .setNeutralButton("Copy") { _, _ ->
-                        val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                        cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", report))
-                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
-                    }
-                    .setNegativeButton("Clear") { _, _ ->
-                        CrashLogger.clearReports(this)
-                    }
-                    .show()
-            }
+            val shown = report ?: (AppLog.dump().ifBlank { "مفيش حاجة مسجلة لسه." })
+            AlertDialog.Builder(this)
+                .setTitle(if (report != null) "آخر كراش" else "سجل التطبيق")
+                .setMessage(if (shown.length > 1800) shown.take(1800) + "\n…" else shown)
+                .setPositiveButton("شارك سجل الأخطاء") { _, _ ->
+                    shareCrashLog(shown)
+                }
+                .setNeutralButton("نسخ") { _, _ ->
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                    cm.setPrimaryClip(android.content.ClipData.newPlainText("crash", shown))
+                    Toast.makeText(this, "اتنسخ", Toast.LENGTH_SHORT).show()
+                }
+                .setNegativeButton(if (report != null) "امسح" else "تمام") { _, _ ->
+                    if (report != null) CrashLogger.clearReports(this)
+                }
+                .show()
         }
 
         // Update check: queries the GitHub releases API, one-tap in-app update

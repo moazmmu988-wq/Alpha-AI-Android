@@ -31,7 +31,6 @@ class ChatActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
     private lateinit var aiClient: AiClient
     private lateinit var commands: CommandProcessor
-    private lateinit var modelManager: ModelManager
     private val adapter = ChatAdapter()
 
     private var persona: Persona = Persona.KITTY
@@ -72,7 +71,6 @@ class ChatActivity : AppCompatActivity() {
         prefs = Prefs(this)
         aiClient = AiClient(prefs)
         commands = CommandProcessor(this)
-        modelManager = ModelManager(this, prefs)
 
         persona = intent.getStringExtra(EXTRA_PERSONA)
             ?.let { name -> Persona.values().firstOrNull { it.name == name } }
@@ -82,7 +80,7 @@ class ChatActivity : AppCompatActivity() {
         binding.personaAvatar.setImageResource(persona.avatarRes)
         refreshModelStatus()
         binding.personaStatus.setOnClickListener {
-            startActivity(Intent(this, ModelsActivity::class.java))
+            startActivity(Intent(this, CloudSetupActivity::class.java))
         }
         binding.backButton.setOnClickListener { finish() }
 
@@ -204,29 +202,8 @@ class ChatActivity : AppCompatActivity() {
         }
         VoiceManager.listener = chatVoiceListener
 
-        // Optional warmup: preload the model so the first reply is fast
-        if (prefs.warmupModel) {
-            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-                AlphaEngine.warmup(this@ChatActivity, modelManager, prefs)
-            }
-        }
-
         if (prefs.keepScreenOn) {
             binding.root.keepScreenOn = true
-        }
-
-        // Show engine loading state in the status line
-        lifecycleScope.launch {
-            AlphaEngine.loadState.collect { state ->
-                if (state == AlphaEngine.LoadState.LOADING) {
-                    binding.personaStatus.text = "Loading model… ⏳"
-                    binding.personaStatus.setTextColor(
-                        ContextCompat.getColor(this@ChatActivity, R.color.text_secondary)
-                    )
-                } else {
-                    refreshModelStatus()
-                }
-            }
         }
 
         restoreHistory()
@@ -240,10 +217,6 @@ class ChatActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
         }
-
-        binding.messageInput.postDelayed({ maybeOfferModelDownload() }, 600)
-        binding.messageInput.postDelayed({ maybeSuggestBiggerModel() }, 1800)
-        observeDownloads()
     }
 
     override fun onResume() {
@@ -280,7 +253,7 @@ class ChatActivity : AppCompatActivity() {
             if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%",
             if (ar) "قوالب سريعة ✍️" else "Quick templates ✍️",
             if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️",
-            if (ar) "تبديل الموديل 🔄" else "Switch model 🔄",
+            if (ar) "الموديل السحابي ☁️" else "Cloud model ☁️",
             if (ar) (if (prefs.quickMode) "وضع السرعة: شغال ⚡" else "وضع السرعة: مقفول ⚡")
             else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡"),
             if (ar) "اسكت / وقف الكلام 🔇" else "Stop speaking 🔇",
@@ -321,7 +294,7 @@ class ChatActivity : AppCompatActivity() {
                     7 -> prefs.autoScroll = !prefs.autoScroll
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
-                    11 -> showModelSwitcher()
+                    11 -> startActivity(Intent(this, CloudSetupActivity::class.java))
                     15 -> {
                         prefs.replyLength = when (prefs.replyLength) {
                             "short" -> "normal"
@@ -413,22 +386,20 @@ class ChatActivity : AppCompatActivity() {
     private fun showEngineStats() {
         val replies = prefs.totalRepliesGenerated
         val avg = if (replies > 0) prefs.totalTokSec / replies else 0f
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
+        val provider = CloudProviders.byId(prefs.cloudProvider)
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle("⚡ Alpha Engine")
             .setMessage(
                 buildString {
-                    append("Model: ").append(model?.displayName ?: "none (cloud or not downloaded)").append("\n")
+                    append("Provider: ").append(provider.label).append("\n")
+                    append("Model: ").append(prefs.effectiveCloudModel()).append("\n")
                     append("Replies generated: ").append(replies).append("\n")
                     if (avg > 0f) {
                         append("Average speed: ")
                             .append(String.format(java.util.Locale.US, "%.1f", avg))
                             .append(" tok/s\n")
                     }
-                    append("Context: ").append(prefs.genContextSize)
-                    append(" · Threads: ")
-                    append(if (prefs.autoThreads) "auto" else prefs.genThreads)
-                    append("\nEngine state: ").append(AlphaEngine.loadState.value)
+                    append("Reply length: ").append(prefs.replyLength)
                 }
             )
             .setPositiveButton("OK", null)
@@ -503,169 +474,12 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun refreshModelStatus() {
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        binding.personaStatus.text = when {
-            model != null -> "On-device: ${model.displayName} ✓"
-            prefs.apiKey.isNotBlank() -> "Cloud AI · tap for offline model"
-            else -> "Tap to download offline model"
-        }
-        binding.personaStatus.setTextColor(
-            ContextCompat.getColor(
-                this,
-                if (model != null) android.R.color.holo_green_dark else R.color.text_secondary
-            )
-        )
-    }
 
     // ---------- model download (via background service) ----------
 
-    /**
-     * The 0.5B model runs, but its Egyptian Arabic is weak. Say so once and
-     * offer the 1.5B, the smallest model that actually sounds right.
-     */
-    private fun maybeSuggestBiggerModel() {
-        if (prefs.tinyModelHintShown) return
-        val active = modelManager.activeModel() ?: return
-        if (active.totalBytes > 600_000_000L) return
-        prefs.tinyModelHintShown = true
-        AlertDialog.Builder(this)
-            .setTitle("ملاحظة على جودة الردود 💡")
-            .setMessage(
-                "الموديل الحالي (${active.displayName}) بيشتغل على أي موبايل، بس حجمه صغير " +
-                    "فردهوده بالعربي المصري بتكون ضعيفة وساعات يرد إنجليزي.\n\n" +
-                    "موديل Qwen2.5 1.5B (895MB) هو أصغر موديل بيرد عربي مصري كويس، " +
-                    "وموبايلك 6 جيجا يشيله عادي. تحب تنزّله؟"
-            )
-            .setPositiveButton("نزّل 1.5B") { _, _ ->
-                DownloadService.start(this, "m1")
-                showDownloadProgressDialog("m1")
-            }
-            .setNegativeButton("مش دلوقتي", null)
-            .show()
-    }
 
-    private fun maybeOfferModelDownload() {
-        if (askedAboutModel) return
-        if (modelManager.activeModel() != null || modelManager.anyDownloadedModel() != null) return
-        askedAboutModel = true
 
-        val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
-        val size = ModelCatalog.formatSize(recommended.totalBytes)
-        AlertDialog.Builder(this)
-            .setTitle("Download ${recommended.displayName}?")
-            .setMessage(
-                "To chat fully offline, Alpha AI downloads one on-device model " +
-                    "from Hugging Face. It works with every character.\n\n" +
-                    "Model: ${recommended.displayName} (${recommended.quant})\n" +
-                    "Size: $size\n" +
-                    "Recommended for: ${recommended.ramLabel}\n\n" +
-                    "The download keeps running in the background even if you " +
-                    "leave the app, and resumes if it gets interrupted. " +
-                    "Manage everything in the Models tab."
-            )
-            .setPositiveButton("Download") { _, _ ->
-                DownloadService.start(this, recommended.id)
-                showDownloadProgressDialog(recommended.id)
-            }
-            .setNeutralButton("Not now", null)
-            .show()
-    }
 
-    private fun showDownloadProgressDialog(targetId: String) {
-        val density = resources.displayMetrics.density
-        fun dp(v: Int) = (v * density).toInt()
-
-        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-            max = 1000
-        }
-        val status = TextView(this).apply {
-            gravity = Gravity.CENTER
-            setPadding(0, dp(12), 0, 0)
-            textSize = 13f
-        }
-        val container = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(20), dp(12), dp(20), 0)
-            addView(bar)
-            addView(status)
-        }
-        downloadProgress = bar
-        downloadStatus = status
-        downloadDialog = AlertDialog.Builder(this)
-            .setTitle("Downloading ${modelManager.targetLabel(targetId)}")
-            .setView(container)
-            .setNegativeButton("Hide", null)
-            .setNeutralButton("Cancel download") { _, _ -> DownloadService.cancel(this) }
-            .setCancelable(false)
-            .create()
-        downloadDialog?.show()
-    }
-
-    private fun observeDownloads() {
-        lifecycleScope.launch {
-            val collectorStartedAt = System.currentTimeMillis()
-            DownloadBus.state.collect { state ->
-                if (state == null) return@collect
-                // The bus replays its last value to every new collector -
-                // ignore terminal states published before this screen opened
-                // (stale "download finished" events from an older session).
-                if (state.status != DownloadBus.Status.RUNNING &&
-                    state.publishedAt < collectorStartedAt - 2000
-                ) {
-                    return@collect
-                }
-                if (downloadDialog?.isShowing == true) {
-                    downloadProgress?.progress =
-                        ((state.bytesDone * 1000L) / maxOf(state.bytesTotal, 1)).toInt()
-                    downloadStatus?.text =
-                        "${ModelCatalog.formatSize(state.bytesDone)} / " +
-                            "${ModelCatalog.formatSize(state.bytesTotal)} " +
-                            "(${(state.bytesDone * 100 / maxOf(state.bytesTotal, 1))}%)"
-                }
-                when (state.status) {
-                    DownloadBus.Status.DONE -> {
-                        downloadDialog?.dismiss()
-                        if (state.targetId != ModelCatalog.VOICE_ID) {
-                            val downloadedModel = ModelCatalog.modelById(state.targetId)
-                            // Only auto-activate a model this phone can safely
-                            // run - auto-activating a too-heavy model was the
-                            // main reason the app crashed after downloads.
-                            val fits = downloadedModel != null &&
-                                AlphaEngine.modelFitsDevice(this@ChatActivity, downloadedModel)
-                            if (prefs.activeModelId == null && fits) {
-                                prefs.activeModelId = state.targetId
-                                addAiMessage("✅ ${state.label} اتم التحميل! دلوقتي أقدر أرد عليك من غير نت 🎉")
-                            } else if (!fits) {
-                                val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
-                                addAiMessage(
-                                    "✅ ${state.label} اتم التحميل، بس النموذج ده تقيل على رام " +
-                                        "موبايلك وممكن يقفل التطبيق. الأنسب ليك: " +
-                                        "${recommended.displayName} - نزله من تاب Models وهيتفعل لوحده 💡"
-                                )
-                            } else {
-                                addAiMessage("✅ ${state.label} اتم التحميل! فعله من تاب Models لو عايز تستخدمه.")
-                            }
-                        } else {
-                            addAiMessage("✅ الصوت الجديد اتم تحميله! جربني دلوقتي 🎙️")
-                        }
-                        refreshModelStatus()
-                    }
-                    DownloadBus.Status.ERROR -> {
-                        downloadDialog?.dismiss()
-                        addAiMessage(
-                            "التحميل فشل - اتأكد من النت والمساحة وجرب تاني من تاب Models. " +
-                                "(Download failed: ${state.error ?: "unknown"})"
-                        )
-                    }
-                    DownloadBus.Status.CANCELLED -> {
-                        downloadDialog?.dismiss()
-                    }
-                    DownloadBus.Status.RUNNING -> Unit
-                }
-            }
-        }
-    }
 
     // ---------- voice input ----------
 
@@ -820,24 +634,8 @@ class ChatActivity : AppCompatActivity() {
             return
         }
 
-        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        // Three tiers: this message/chat pinned to the phone, then cloud,
-        // then the phone model again when the cloud refuses or is offline.
-        val pinned = localOnlyNext || prefs.chatLocalOnly
         localOnlyNext = false
-        when {
-            pinned -> if (model != null) {
-                chatLocally(text, model)
-            } else {
-                addAiMessage(
-                    "مفيش موديل على الجهاز، وانت قافل السحابة. نزّل موديل من تاب Models."
-                )
-            }
-            model != null && prefs.preferLocal -> chatLocally(text, model)
-            prefs.apiKey.isNotBlank() -> chatCloud(text, model)
-            model != null -> chatLocally(text, model)
-            else -> chatCloud(text, null)
-        }
+        chatCloud(text)
     }
 
     /** Status line while a reply is being generated + slow-reply advisory. */
@@ -874,82 +672,13 @@ class ChatActivity : AppCompatActivity() {
 
     private var lastUserText: String? = null
 
-    private fun chatLocally(text: String, model: ModelCatalog.LocalModel) {
-        lastUserText = text
-        addAiMessage("", typing = true)
-        binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
-        val history = adapter.asTurns().dropLast(1)
-        lifecycleScope.launch {
-            startThinkingUi()
-            // Foreground service + wake lock: without it the system may kill
-            // the process mid-generation on a low-memory phone.
-            InferenceGuardService.start(this@ChatActivity)
-            try {
-                val reply = AlphaEngine.chat(
-                    this@ChatActivity, modelManager, model, history, text, persona, prefs
-                )
-                stopThinkingUi()
-                adapter.removeLastIfTyping()
-                if (reply.usedModelName != null) {
-                    addAiMessage("ℹ️ النموذج اللي اخترته تقيل على الرام دلوقتي، فرديت عليك بـ ${reply.usedModelName}.")
-                }
-                val spoken = reply.spokenText.ifBlank { "اتنفذ يا برنس ✅" }
-                val speedNote =
-                    if (reply.tokensPerSecond > 0f)
-                        "\n\n⚡ ${String.format(java.util.Locale.US, "%.1f", reply.tokensPerSecond)} tok/s"
-                    else ""
-                addAiMessageRevealed(spoken + speedNote, source = "📱 على الجهاز")
-                speak(spoken)
-                buildFollowups(spoken)
-                if (AlphaEngine.lastBatterySaver) {
-                    addAiMessage("🔋 البطارية ضعيفة، فاشتغلت بوضع توفير الطاقة (أبطأ شوية بس بيوفر).")
-                }
-                if (reply.actions.isNotEmpty()) {
-                    confirmThenExecute(reply.actions)
-                }
-            } catch (e: AlphaEngine.TooHeavyException) {
-                stopThinkingUi()
-                adapter.removeLastIfTyping()
-                addAiMessage("⚠️ ${e.message}")
-                // Let HIM decide: offer to load it anyway with one tap
-                androidx.appcompat.app.AlertDialog.Builder(this@ChatActivity)
-                    .setTitle("تحمل النموذج برضه؟")
-                    .setMessage(
-                        "الفحص بيقول إن الرام الفاضية أقل من المطلوب، بس ده تقدير متحفظ " +
-                            "وممكن النموذج يشتغل عادي. لو حملته واتقفل التطبيق، النموذج " +
-                            "هيتمنع تلقائيًا ومش هيضر حاجة. تحمله؟"
-                    )
-                    .setPositiveButton("حمله برضه") { _, _ ->
-                        prefs.forceHeavyModel = true
-                        // Remembered forever for this model - no repeat warning
-                        modelManager.activeModel()?.let { prefs.setRamOverride(it.id, true) }
-                        modelManager.anyDownloadedModel()?.let { prefs.setRamOverride(it.id, true) }
-                        lastUserText?.let { handleUserText(it, isRetry = true, fromVoice = lastInputWasVoice) }
-                    }
-                    .setNegativeButton("لأ", null)
-                    .show()
-            } catch (e: Exception) {
-                stopThinkingUi()
-                adapter.removeLastIfTyping()
-                addAiMessage(
-                    "حصل خطأ في النموذج المحلي: ${e.message ?: e.javaClass.simpleName}\n" +
-                        "جرب نموذج أصغر من تاب Models أو استخدم الـ cloud API."
-                )
-            } finally {
-                InferenceGuardService.stop(this@ChatActivity)
-            }
-            persistHistory()
-        }
-    }
 
     /**
      * Cloud first, phone second. Every cloud failure is typed, so a 429, a bad
      * key or a dead network falls back to the on-device model instead of being
      * printed as if the assistant had answered.
      */
-    private fun chatCloud(text: String, requested: ModelCatalog.LocalModel?) {
-        // The offline safety net can be switched off entirely by the user
-        val fallback = if (prefs.allowLocalFallback) requested else null
+    private fun chatCloud(text: String) {
         lastUserText = text
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
@@ -980,18 +709,14 @@ class ChatActivity : AppCompatActivity() {
                             "وبعدين الصقه في تاب More > المزوّد. المفتاح بيتشفر على الجهاز " +
                             "ومش بيتبعت لأي حد."
                     )
-                    if (fallback != null) {
-                        addAiMessage("هرد عليك من الجهاز دلوقتي 📱")
-                        chatLocally(text, fallback)
-                    }
+                    needsConnection()
                 }
                 is AiClient.Result.BadKey -> {
                     addAiMessage(
                         "${res.detail}\n" +
-                            "الرد ده مش من الموديل - دي مشكلة في المفتاح. " +
-                            "هرد عليك من الجهاز دلوقتي 📱"
+                            "دي مشكلة في المفتاح نفسه - افتح تاب More > المزوّد " +
+                            "والصق مفتاح صحيح من Google AI Studio."
                     )
-                    if (fallback != null) chatLocally(text, fallback)
                 }
                 is AiClient.Result.RateLimited -> {
                     val wait = res.retryAfterSec?.let { " (استنى $it ثانية)" } ?: ""
@@ -999,21 +724,13 @@ class ChatActivity : AppCompatActivity() {
                         "حد الطلبات المجانية على ${res.provider} خلص دلوقتي$wait. " +
                             "مش هيفضل كده - بيرجع بعد شوية أو بكرة."
                     )
-                    if (fallback != null) {
-                        addAiMessage("هرد عليك من الجهاز دلوقتي 📱")
-                        chatLocally(text, fallback)
-                    }
+                    needsConnection()
                 }
                 is AiClient.Result.Failed -> {
-                    if (fallback != null) {
-                        addAiMessage("السحابة مش راضية ترد (${res.detail}) - هرد من الجهاز 📱")
-                        chatLocally(text, fallback)
-                    } else {
-                        addAiMessage(
-                            "مش قادر أوصل للسحابة (${res.detail}) ومفيش موديل على الجهاز.\n" +
-                                "اتأكد من النت، أو نزّل موديل من تاب Models."
-                        )
-                    }
+                    addAiMessage(
+                        "مش قادر أوصل للسحابة (${res.detail}).\n" +
+                            "اتأكد من النت أو من المفتاح في تاب More."
+                    )
                 }
             }
             persistHistory()
@@ -1024,6 +741,27 @@ class ChatActivity : AppCompatActivity() {
      * Safety layer: phone actions with real-world consequences (calls,
      * WhatsApp, locking) never run silently - the user confirms first.
      */
+    /** Status line: which brain is answering right now. */
+    private fun refreshModelStatus() {
+        val provider = CloudProviders.byId(prefs.cloudProvider)
+        binding.personaStatus.text = when {
+            prefs.apiKey.isBlank() -> "مفيش مفتاح - افتح تاب More"
+            prefs.chatLocalOnly -> "وضع الخصوصية: السحابة مقفولة"
+            else -> "☁️ ${provider.label} · ${prefs.effectiveCloudModel()}"
+        }
+        binding.personaStatus.setTextColor(
+            ContextCompat.getColor(this, R.color.text_secondary)
+        )
+    }
+
+    /** Cloud-only: the honest answer when there is no connection. */
+    private fun needsConnection() {
+        addAiMessage(
+            "محتاج نت عشان أرد 🌐\n" +
+                "شغّل البيانات أو الواي فاي وجرب تاني - التطبيق بيعتمد على السحابة دلوقتي."
+        )
+    }
+
     private fun confirmThenExecute(actions: List<AlphaEngine.Action>) {
         val risky = actions.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
         val safe = actions - risky.toSet()
@@ -1114,51 +852,6 @@ class ChatActivity : AppCompatActivity() {
             .show()
     }
 
-    /** All starred messages across characters. */
-    /** Swap the active on-device model (or go back to the cloud) in one tap. */
-    private fun showModelSwitcher() {
-        val ar = isArabicUi()
-        val downloaded = ModelCatalog.MODELS.filter { modelManager.isDownloaded(it.id) }
-        val labels = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-        if (downloaded.isEmpty()) {
-            labels.add(if (ar) "مفيش موديل محمّل - افتح تاب Models" else "No model downloaded - open Models")
-            actions.add {
-                startActivity(Intent(this, ModelsActivity::class.java))
-            }
-        } else {
-            downloaded.forEach { model ->
-                val active = prefs.activeModelId == model.id
-                labels.add(
-                    (if (active) "✅ " else "") + model.displayName +
-                        " · " + model.ramLabel + " · " + model.quant
-                )
-                actions.add {
-                    prefs.activeModelId = model.id
-                    refreshModelStatus()
-                    toast(
-                        if (ar) "بقى شغال على ${model.displayName}" else "Now using ${model.displayName}"
-                    )
-                }
-            }
-            labels.add(if (ar) "☁️ استخدم الـ Cloud API بدل المحلي" else "☁️ Use the cloud API instead")
-            actions.add {
-                prefs.preferLocal = false
-                refreshModelStatus()
-                toast(if (ar) "هيرد من الـ cloud" else "Replies come from the cloud")
-            }
-            labels.add(if (ar) "🏠 ارجع للمحلي" else "🏠 Back to on-device")
-            actions.add {
-                prefs.preferLocal = true
-                refreshModelStatus()
-                toast(if (ar) "هيرد من الموديل المحلي" else "Replies come from the device")
-            }
-        }
-        androidx.appcompat.app.AlertDialog.Builder(this)
-            .setTitle(if (ar) "الموديل الشغال" else "Active model")
-            .setItems(labels.toTypedArray()) { _, which -> actions[which].invoke() }
-            .show()
-    }
 
     /** Ready-made prompts - fills the input so he can tweak before sending. */
     private fun showQuickTemplates() {
@@ -1357,12 +1050,6 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun deviceRamBytes(): Long {
-        val am = getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
-        val info = ActivityManager.MemoryInfo()
-        am.getMemoryInfo(info)
-        return info.totalMem
-    }
 
     private fun isArabicUi(): Boolean = prefs.voiceLanguage.startsWith("ar")
 

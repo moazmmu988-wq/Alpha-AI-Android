@@ -259,7 +259,7 @@ class DownloadService : Service() {
         )
         val openIntent = PendingIntent.getActivity(
             this, 2,
-            Intent(this, ModelsActivity::class.java),
+            Intent(this, MoreActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val percent = if (total > 0) (done * 100 / total).toInt() else 0

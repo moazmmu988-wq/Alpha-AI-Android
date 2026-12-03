@@ -35,18 +35,12 @@ class OnboardingActivity : AppCompatActivity() {
         setContentView(binding.root)
         prefs = Prefs(this)
 
-        val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
         binding.onboardingModelText.text =
-            "موبايلك فيه ${ModelCatalog.formatSize(deviceRamBytes())} رام، فالأنسب ليك:\n\n" +
-                "${recommended.displayName} (${recommended.quant})\n" +
-                "الحجم: ${ModelCatalog.formatSize(recommended.totalBytes)}\n\n" +
-                "موديل واحد بيشتغل مع كل الشخصيات - كيتي وستايسي وألفا ونيكسوس."
-        binding.onboardingDownloadButton.text =
-            "نزل ${recommended.displayName} (${ModelCatalog.formatSize(recommended.totalBytes)})"
+            "التطبيق بيشتغل على السحابة: هتجيب مفتاح مجاني من Google AI Studio " +
+                "وتحطه في تاب More، وبعدها كل الردود تيجي من غير ما تاخد رام موبايلك."
+        binding.onboardingDownloadButton.text = "افتح إعداد السحابة"
         binding.onboardingDownloadButton.setOnClickListener {
-            DownloadService.start(this, recommended.id)
-            binding.onboardingDownloadButton.text = "بيتحمل في الخلفية ✅"
-            binding.onboardingDownloadButton.isEnabled = false
+            startActivity(android.content.Intent(this, CloudSetupActivity::class.java))
         }
         binding.onboardingVoiceButton.setOnClickListener {
             DownloadService.start(this, ModelCatalog.VOICE_ID)

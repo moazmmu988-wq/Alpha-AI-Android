@@ -624,10 +624,9 @@ class MoreActivity : AppCompatActivity() {
         binding.deleteAllModelsButton.setOnClickListener {
             val used = modelManager.storageUsedBytes()
             AlertDialog.Builder(this)
-                .setTitle("Delete all on-device models?")
-                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage (models + HD voice). Chats are kept; everything can be downloaded again.")
-                .setPositiveButton("Delete all") { _, _ ->
-                    LlmEngine.release()
+                .setTitle("Delete the downloaded voice pack?")
+                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage (the HD voice). Chats are kept; it can be downloaded again.")
+                .setPositiveButton("Delete") { _, _ ->
                     modelManager.deleteAllModels()
                     refreshStorageText()
                     Toast.makeText(this, "All models deleted", Toast.LENGTH_SHORT).show()
@@ -935,13 +934,15 @@ class MoreActivity : AppCompatActivity() {
         AlertDialog.Builder(this)
             .setTitle("الخصوصية في Alpha AI 🔒")
             .setMessage(
-                "• الشات والردود: النموذج بيشتغل على موبايلك، مفيش كلمة بتخرج بره الجهاز.\n" +
-                    "• الصوت: التعرف والنطق بيتم على الجهاز (صوت HD بالكامل على موبايلك).\n" +
+                "• الشات والردود: النص بيتبعت لمزوّد الذكاء الاصطناعي بمفتاحك انت، " +
+                    "والرد بيرجع على موبايلك. مفيش سيرفر تاني في النص.\n" +
+                    "• الصوت: التعرف على الكلام بيتم على الجهاز. النطق بصوت HD بيتم على " +
+                    "الجهاز كمان بعد ما تحمّل حزمة الصوت.\n" +
                     "• مفيش حسابات، مفيش تسجيل، مفيش تحليلات، مفيش إعلانات.\n" +
                     "• المحادثات متخزنة محليًا بس، وتقدر تمسحها من الإعدادات.\n" +
-                    "• الإنترنت بيستخدم فقط لتحميل الموديلات، التحديثات، أو الـ cloud API لو فعلته بنفسك بمفتاحك.\n\n" +
-                    "Everything runs on your device. No accounts, no analytics, no ads. " +
-                    "Internet is used only for model downloads, updates, or your own cloud API key."
+                    "• الإنترنت مطلوب دايمًا للردود، كمان للتحديثات وتحميل حزمة الصوت.\n\n" +
+                    "Replies are generated in the cloud with your own API key; speech runs " +
+                    "on your device. No accounts, no analytics, no ads. Chats stay on your phone."
             )
             .setPositiveButton("تمام", null)
             .show()

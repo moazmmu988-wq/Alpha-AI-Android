@@ -681,7 +681,7 @@ class ChatActivity : AppCompatActivity() {
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
                     VoiceSession.stopSilenceWatch()
-                    val scores = results?.getFloatArray(SpeechRecognizer.EXTRA_CONFIDENCE_SCORES)
+                    val scores = results?.getFloatArray(RecognizerIntent.EXTRA_CONFIDENCE_SCORES)
                     if (wakeMode) {
                         if (checkWakePhrase(text, scores)) {
                             wakeMode = false

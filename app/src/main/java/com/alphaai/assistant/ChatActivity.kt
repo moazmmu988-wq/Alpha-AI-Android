@@ -738,10 +738,12 @@ class ChatActivity : AppCompatActivity() {
                 is AiClient.Result.RateLimited -> {
                     val wait = res.retryAfterSec?.let { " (استنى $it ثانية)" } ?: ""
                     addAiMessage(
-                        "حد الطلبات المجانية على ${res.provider} خلص دلوقتي$wait. " +
-                            "مش هيفضل كده - بيرجع بعد شوية أو بكرة."
+                        "الحصة خلصت النهاردة ⏳$wait\n" +
+                            "المفتاح شغال، بس الحد المجاني لـ ${res.provider} خلص. " +
+                            "لو حد تاني في العيلة بيستخدم نفس المفتاح، انتو الاتنين " +
+                            "بتشاركوا في نفس الحصة.\n" +
+                            "هيرجع لوحده بعد شوية أو بكرة الصبح."
                     )
-                    needsConnection()
                 }
                 is AiClient.Result.Failed -> {
                     addAiMessage(

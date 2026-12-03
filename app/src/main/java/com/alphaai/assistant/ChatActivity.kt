@@ -232,12 +232,18 @@ class ChatActivity : AppCompatActivity() {
      */
     private fun refreshAccessibilityBanner() {
         runCatching {
-            val on = AccessibilityController.canAct(this)
+            val declared = AccessibilityController.isDeclared(this)
+            val on = declared && AccessibilityController.canAct(this)
             binding.accessibilityBanner.visibility =
                 if (on) android.view.View.GONE else android.view.View.VISIBLE
-            binding.accessibilityBannerText.text =
+            binding.accessibilityBannerButton.visibility =
+                if (declared) android.view.View.VISIBLE else android.view.View.GONE
+            binding.accessibilityBannerText.text = if (!declared) {
+                AccessibilityController.MISSING_LINE_AR
+            } else {
                 AccessibilityController.OFF_LINE_AR +
                     "\nلو التطبيق كان عمل كراش، أندرويد بيفصل الخدمة لوحده - فعّلها تاني من هنا."
+            }
             binding.accessibilityBannerButton.setOnClickListener {
                 AccessibilityController.openSettings(this)
             }

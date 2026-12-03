@@ -80,6 +80,22 @@ object AccessibilityController {
      */
     fun canAct(context: Context): Boolean = service != null || isEnabled(context)
 
+    /**
+     * True when this build actually declares the accessibility service, so the
+     * system can list it. A build without the declaration cannot be fixed from
+     * inside the app: the honest answer is to say so, not to send him to a
+     * settings screen where the app does not exist.
+     */
+    fun isDeclared(context: Context): Boolean = runCatching {
+        val intent = android.content.Intent("android.accessibilityservice.AccessibilityService")
+        val list = context.packageManager.queryIntentServices(intent, 0)
+        list.any { it.serviceInfo?.packageName == context.packageName }
+    }.getOrDefault(false)
+
+    /** Shown when the build itself has no service to enable. */
+    const val MISSING_LINE_AR =
+        "التحكم في التليفون مش متاح في النسخة دي من التطبيق (خدمة الوصول مش متسجلة). ابعتلي سجل الأخطاء من More وأنا أظبطها."
+
     /** The line shown when phone control is off, with the settings button. */
     const val OFF_LINE_AR =
         "خدمة الوصول مقفولة، التطبيق مش هيقدر ينفذ أوامر على التليفون. دوس هنا لتفعيلها"

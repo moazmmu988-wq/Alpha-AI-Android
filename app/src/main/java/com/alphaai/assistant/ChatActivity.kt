@@ -259,7 +259,9 @@ class ChatActivity : AppCompatActivity() {
             if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️",
             if (ar) "تبديل الموديل 🔄" else "Switch model 🔄",
             if (ar) (if (prefs.quickMode) "وضع السرعة: شغال ⚡" else "وضع السرعة: مقفول ⚡")
-            else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡")
+            else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡"),
+            if (ar) "اسكت / وقف الكلام 🔇" else "Stop speaking 🔇",
+            if (ar) "امسح المحادثة دي 🗑️" else "Clear this chat 🗑️"
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -288,6 +290,26 @@ class ChatActivity : AppCompatActivity() {
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
                     11 -> showModelSwitcher()
+                    13 -> {
+                        VoiceManager.stop()
+                        toast(if (ar) "وقفت الكلام" else "Stopped speaking")
+                    }
+                    14 -> {
+                        androidx.appcompat.app.AlertDialog.Builder(this)
+                            .setTitle(if (ar) "مسح المحادثة" else "Clear chat")
+                            .setMessage(
+                                if (ar) "هتمسح كل رسايل ${persona.displayName}؟ مش هينفع ترجع."
+                                else "Delete every message with ${persona.displayName}?"
+                            )
+                            .setPositiveButton(if (ar) "امسح" else "Clear") { _, _ ->
+                                prefs.clearChatHistory(persona.name)
+                                adapter.restore(emptyList())
+                                addAiMessage(greeting(), speak = false)
+                                toast(if (ar) "اتمسحت" else "Cleared")
+                            }
+                            .setNegativeButton(if (ar) "إلغاء" else "Cancel", null)
+                            .show()
+                    }
                     12 -> {
                         prefs.quickMode = !prefs.quickMode
                         toast(

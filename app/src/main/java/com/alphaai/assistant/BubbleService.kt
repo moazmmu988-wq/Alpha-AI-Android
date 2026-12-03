@@ -493,11 +493,16 @@ class BubbleService : Service() {
     /** One ring at its point in the cycle: grows outwards, fades as it goes. */
     private fun paintRing(view: View?, phase: Float, listening: Boolean, level: Float) {
         if (view == null) return
-        val breathe = if (listening) 1f else 0.55f
+        // Not listening, not pulsing: the rings disappear completely and the
+        // orb sits still. They come back the moment the mic opens again.
+        if (!listening) {
+            view.alpha = 0f
+            return
+        }
         val scale = 0.62f + phase * 0.55f + level * 0.10f
         view.scaleX = scale
         view.scaleY = scale
-        view.alpha = ((1f - phase) * 0.75f + 0.10f) * breathe
+        view.alpha = (1f - phase) * 0.75f + 0.10f
     }
 
     private fun stopPulse() {

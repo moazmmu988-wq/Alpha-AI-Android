@@ -198,6 +198,7 @@ class AssistantService : Service(), VoiceManager.Listener {
     private fun stopListening() {
         runCatching { recognizer?.stopListening() }
         runCatching { RawAudio.stop() }
+        VoiceSession.listening = false
         MicOwner.release("service")
         MicOwner.release("raw")
     }
@@ -206,6 +207,7 @@ class AssistantService : Service(), VoiceManager.Listener {
     private fun startRawListening() {
         if (RawAudio.isRunning()) return
         if (!MicOwner.acquire("raw")) return
+        VoiceSession.listening = true
         RawAudio.start(
             this,
             onUtterance = { wav -> handler.post { handleRawUtterance(wav) } },

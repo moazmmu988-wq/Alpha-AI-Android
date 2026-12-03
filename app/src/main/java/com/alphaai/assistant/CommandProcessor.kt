@@ -65,6 +65,17 @@ class CommandProcessor(private val context: Context) {
                 )
             }
 
+            // Alarm / timer / reminder BEFORE the clock: "صحيني الساعة 7"
+            // contains "الساعة", and used to be answered with the current time.
+            matches(text, "remind", "فكرني", "فكّرني", "فكريني", "ذكرني", "ذكّرني") ->
+                createReminder(raw, ar)
+
+            matches(text, "timer", "مؤقت", "عداد") ->
+                setTimer(raw, ar)
+
+            matches(text, "alarm", "منبه", "منبّه", "صحيني", "صحّيني", "قومني") ->
+                setAlarm(raw, ar)
+
             matches(text, "what time", "the time", "الساعه", "الساعة", "الوقت") ->
                 Result(true, tellTime(ar))
 
@@ -194,15 +205,6 @@ class CommandProcessor(private val context: Context) {
             startsWithAny(text, "call ", "dial ", "اتصل ", "اتصلي ", "كلم ", "كلمني ") ->
                 callContact(stripPrefix(text, ar), raw, ar)
 
-            matches(text, "alarm", "منبه", "منبّه", "صحيني", "صحّيني", "قومني", "set alarm") ->
-                setAlarm(raw, ar)
-
-            matches(text, "timer", "مؤقت", "عداد", "set timer", "set a timer") ->
-                setTimer(raw, ar)
-
-            startsWithAny(text, "remind me", "reminder", "فكرني", "فكّرني", "فكريني", "ذكرني", "ذكّرني") ->
-                createReminder(raw, ar)
-
             startsWithAny(text, "send message", "send a message", "send sms", "text ", "ابعت رسالة", "ابعث رسالة", "ابعتل", "ابعت ل") ->
                 sendSms(raw, ar)
 
@@ -258,7 +260,7 @@ class CommandProcessor(private val context: Context) {
     // ---------- accessibility-backed commands ----------
 
     private fun accessibilityAction(ar: Boolean, action: () -> Boolean, doneReply: String): Result {
-        if (!AccessibilityController.isEnabled()) {
+        if (!AccessibilityController.isEnabled(context)) {
             return Result(
                 true,
                 if (ar) "التحكم ده محتاج تفعّل خدمة Alpha AI في الإعدادات > إمكانية الوصول الأول"
@@ -266,10 +268,19 @@ class CommandProcessor(private val context: Context) {
             )
         }
         val ok = action()
+        if (ok) return Result(true, doneReply)
+        // Enabled but not answering is a different problem from "not enabled":
+        // the process was restarted and the system has not re-bound yet.
         return Result(
             true,
-            if (ok) doneReply
-            else if (ar) "مقدرتش أنفذها دلوقتي" else "I couldn't do that right now"
+            when {
+                !AccessibilityController.isBound() && ar ->
+                    "الخدمة مفعّلة بس لسه بتتصل. جرب الأمر تاني بعد ثانية، ولو فضلت كده اقفل التفعيل وشغّله تاني."
+                !AccessibilityController.isBound() ->
+                    "The service is enabled but not connected yet. Try again in a second; if it stays like that, toggle it off and on."
+                ar -> "مقدرتش أنفذها دلوقتي"
+                else -> "I couldn't do that right now"
+            }
         )
     }
 

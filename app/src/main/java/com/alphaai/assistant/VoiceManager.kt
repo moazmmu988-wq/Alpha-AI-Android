@@ -53,6 +53,14 @@ object VoiceManager {
     @Volatile
     var listener: Listener? = null
 
+    /** Last voice problem, for the self-test screen ("no_arabic_voice"). */
+    @Volatile
+    var lastError: String? = null
+
+    /** Called when the platform has no voice for the requested language. */
+    @Volatile
+    var onVoiceMissing: ((Boolean) -> Unit)? = null
+
     /** Set from Settings before speaking (manual Android-TTS voice pick). */
     @Volatile
     var manualVoiceName: String? = null
@@ -64,6 +72,22 @@ object VoiceManager {
             }
         }
     }
+
+
+    /** True once the platform TTS engine has finished binding. */
+    fun engineReady(): Boolean = ttsReady
+
+    /** Name of an installed offline Arabic voice, or null when there is none. */
+    fun arabicVoiceName(): String? = runCatching {
+        if (!ttsReady) return null
+        tts?.voices
+            ?.filter { it.locale.language == "ar" && !it.isNetworkConnectionRequired }
+            ?.maxByOrNull { it.quality }
+            ?.name
+    }.getOrNull()
+
+    /** True when Arabic text can actually be spoken on this device. */
+    fun hasArabicVoice(): Boolean = arabicVoiceName() != null
 
     fun isSpeaking(): Boolean = speaking
 
@@ -175,8 +199,21 @@ object VoiceManager {
             return
         }
         val locale = if (arabic) Locale("ar", "EG") else Locale.US
+        // Google TTS ships no Arabic voice at all, and speaking into that is
+        // silence - which reads as "الصوت مش شغال". Check before speaking.
+        val voice = chooseBestVoice(engine, locale)
+        if (voice == null) {
+            val available = runCatching { engine.isLanguageAvailable(locale) }
+                .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (available < TextToSpeech.LANG_AVAILABLE) {
+                lastError = if (arabic) "no_arabic_voice" else "no_voice"
+                runCatching { onVoiceMissing?.invoke(arabic) }
+                notifyDone()
+                return
+            }
+        }
         engine.language = locale
-        chooseBestVoice(engine, locale)?.let { engine.voice = it }
+        voice?.let { engine.voice = it }
         engine.setPitch(pitch)
         engine.setSpeechRate(rate)
         speaking = true
@@ -309,8 +346,21 @@ object VoiceManager {
             return
         }
         val locale = if (arabic) Locale("ar", "EG") else Locale.US
+        // Google TTS ships no Arabic voice at all, and speaking into that is
+        // silence - which reads as "الصوت مش شغال". Check before speaking.
+        val voice = chooseBestVoice(engine, locale)
+        if (voice == null) {
+            val available = runCatching { engine.isLanguageAvailable(locale) }
+                .getOrDefault(TextToSpeech.LANG_NOT_SUPPORTED)
+            if (available < TextToSpeech.LANG_AVAILABLE) {
+                lastError = if (arabic) "no_arabic_voice" else "no_voice"
+                runCatching { onVoiceMissing?.invoke(arabic) }
+                notifyDone()
+                return
+            }
+        }
         engine.language = locale
-        chooseBestVoice(engine, locale)?.let { engine.voice = it }
+        voice?.let { engine.voice = it }
         engine.setPitch(pitch)
         engine.setSpeechRate(rate)
         speaking = true

@@ -194,10 +194,14 @@ class MoreActivity : AppCompatActivity() {
     }
 
     private fun refreshAccessibilityStatus() {
-        val enabled = AccessibilityController.isEnabled()
-        binding.accessibilityStatus.text = getString(
-            if (enabled) R.string.phone_control_enabled else R.string.phone_control_explain
-        )
+        val enabled = AccessibilityController.isEnabled(this)
+        val bound = AccessibilityController.isBound()
+        binding.accessibilityStatus.text = when {
+            bound -> getString(R.string.phone_control_enabled)
+            enabled -> "الخدمة مفعّلة في إعدادات الجهاز بس لسه مش متصلة. " +
+                "اقفل التطبيق وافتحه تاني (أو اقفل التفعيل وشغّله تاني)."
+            else -> getString(R.string.phone_control_explain)
+        }
         binding.enableAccessibilityButton.isEnabled = !enabled
         binding.enableAccessibilityButton.alpha = if (enabled) 0.5f else 1.0f
     }
@@ -706,6 +710,11 @@ class MoreActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+
+        // Full self-test: one tap prints every broken thing with a reason
+        binding.diagnosticsButton.setOnClickListener {
+            startActivity(Intent(this, DiagnosticsActivity::class.java))
         }
 
         // Crash report viewer

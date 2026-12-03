@@ -35,6 +35,7 @@ class ChatActivity : AppCompatActivity() {
     private val adapter = ChatAdapter()
 
     private var persona: Persona = Persona.KITTY
+    private var voiceMissingNotified = false
     private var speechRecognizer: SpeechRecognizer? = null
     private var listening = false
     private var askedAboutModel = false
@@ -110,6 +111,17 @@ class ChatActivity : AppCompatActivity() {
                 this, msg.text, persona,
                 persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
             )
+        }
+        // If the phone has no voice for the requested language, say it once
+        // instead of answering in silence (Google TTS ships no Arabic voice).
+        VoiceManager.onVoiceMissing = { arabic ->
+            if (arabic && !voiceMissingNotified) {
+                voiceMissingNotified = true
+                toast(
+                    "مفيش صوت عربي متحمّل على الجهاز، فالرد بيطلع مكتوب بس. " +
+                        "نزّل Arabic من إعدادات محرك الصوت (Samsung TTS فيه عربي)."
+                )
+            }
         }
         adapter.onRegenerate = { regenerate() }
         adapter.onQuote = { msg ->
@@ -970,6 +982,8 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun speak(text: String) {
+        // Remember the answer even when it is not spoken: "كرر" reads this.
+        if (text.isNotBlank()) prefs.lastSpokenText = text
         if (!prefs.ttsEnabled) return
         // Setting: typed questions can get silent answers
         if (!prefs.speakTypedReplies && !lastInputWasVoice) return

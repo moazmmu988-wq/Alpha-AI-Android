@@ -1308,6 +1308,14 @@
                         android:text="Reset settings" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/diagnosticsButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textSize="13sp"
+                    android:text="افحص التطبيق - اعرف اللي مش شغال" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

@@ -1,7 +1,11 @@
 package com.alphaai.assistant
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
+import android.content.ComponentName
+import android.content.Context
+import android.view.accessibility.AccessibilityManager
 import android.graphics.Path
 import android.os.Bundle
 import android.view.accessibility.AccessibilityNodeInfo
@@ -16,7 +20,27 @@ object AccessibilityController {
     @Volatile
     var service: AlphaAccessibilityService? = null
 
-    fun isEnabled(): Boolean = service != null
+    /** True only when the service is connected and we can dispatch to it. */
+    fun isBound(): Boolean = service != null
+
+    /**
+     * True when the service is enabled in the system settings, even if this
+     * process has not been bound to it yet. Checking the binding alone used to
+     * report "not enabled" right after the app restarted, so phone control
+     * looked broken while it was actually on.
+     */
+    fun isEnabled(context: Context): Boolean {
+        if (service != null) return true
+        return runCatching {
+            val am = context.getSystemService(Context.ACCESSIBILITY_SERVICE) as AccessibilityManager
+            val expected = ComponentName(context, AlphaAccessibilityService::class.java)
+            am.getEnabledAccessibilityServiceList(AccessibilityServiceInfo.FEEDBACK_ALL_MASK)
+                .any {
+                    val si = it.resolveInfo?.serviceInfo ?: return@any false
+                    si.packageName == expected.packageName && si.name == expected.className
+                }
+        }.getOrDefault(false)
+    }
 
     fun back(): Boolean = global(AccessibilityService.GLOBAL_ACTION_BACK)
     fun home(): Boolean = global(AccessibilityService.GLOBAL_ACTION_HOME)

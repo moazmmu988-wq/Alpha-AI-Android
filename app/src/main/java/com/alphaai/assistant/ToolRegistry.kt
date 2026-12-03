@@ -28,6 +28,12 @@ object ToolRegistry {
     /** A stuck accessibility or intent call is abandoned after this long. */
     private const val ACTION_TIMEOUT_SECONDS = 25L
 
+    /** Tools that need the accessibility service to be alive. */
+    private val ACCESSIBILITY_TOOLS = setOf(
+        "open_notifications", "open_quick_settings", "navigation", "scroll",
+        "lock_phone", "type_text", "power_menu", "screenshot"
+    )
+
     class Tool(
         val name: String,
         val ar: String,
@@ -373,6 +379,13 @@ object ToolRegistry {
     /** The real action, always on a worker thread, never allowed to throw. */
     private fun runBlockingAction(context: Context, name: String, args: JSONObject): String {
         val tool = byName(name) ?: return "⚠️ أداة مش معروفة: $name"
+        // Ask every time, not once at startup: Android turns the service off
+        // after a hard kill, and an action that assumes it is there used to be
+        // the first step towards the process dying.
+        if (name in ACCESSIBILITY_TOOLS && !AccessibilityController.canAct(context)) {
+            AppLog.add("action", "$name refused: accessibility service off")
+            return "⚠️ " + AccessibilityController.OFF_LINE_AR
+        }
         val command = runCatching { tool.command(argFor(tool, args)) }.getOrDefault("")
         // A breadcrumb names the exact action if the process dies inside it:
         // a device action must never be a mystery crash.

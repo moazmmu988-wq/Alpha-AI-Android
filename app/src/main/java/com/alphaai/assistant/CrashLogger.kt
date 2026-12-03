@@ -315,6 +315,43 @@ object CrashLogger {
      * leaves behind. Either way there is a file to send: without this, a bug
      * that does not crash produced nothing the user could hand over.
      */
+    /**
+     * How Android says the last process ended.
+     *
+     * Android 11+ keeps the exit reason of the last runs, including a native
+     * crash and an ANR, with the signal number. A SIGSEGV cannot be caught
+     * from Kotlin, so this is the closest thing to a native tombstone: the
+     * system records it and we read it on the next start.
+     */
+    fun exitReason(context: Context): String? {
+        return try {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) null else {
+                val am = context.getSystemService(Context.ACTIVITY_SERVICE)
+                    as? android.app.ActivityManager
+                val reasons = am?.getHistoricalProcessExitReasons(context.packageName, 0, 3)
+                    ?: return null
+                val last = reasons.firstOrNull { it.reason != 1 } ?: return null
+                val label = when (last.reason) {
+                    2 -> "killed by signal ${last.status}"
+                    3 -> "killed for low memory"
+                    4 -> "Java crash"
+                    5 -> "native crash (SIGSEGV or abort inside native code)"
+                    6 -> "ANR - the app stopped responding"
+                    7 -> "initialization failure"
+                    9 -> "excessive resource use"
+                    10, 11 -> "closed by the user or the system"
+                    else -> "reason code ${last.reason}"
+                }
+                val at = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                    .format(java.util.Date(last.timestamp))
+                val desc = last.description?.replace("\n", " ")?.take(200)
+                "$label at $at" + if (desc.isNullOrBlank()) "" else " ($desc)"
+            }
+        } catch (t: Throwable) {
+            null
+        }
+    }
+
     fun reportFile(context: Context): File? {
         val report = pendingReport(context)
             ?: "مفيش كراش مسجل في الفتحة دي.\nNo crash was recorded in this run.\n"

@@ -73,6 +73,27 @@ object AccessibilityController {
         return service
     }
 
+    /**
+     * True when a device action can actually run: the service is bound, or the
+     * system says it is enabled and will rebind. A hard crash makes Android
+     * turn the service off, so this has to be asked every time, not once.
+     */
+    fun canAct(context: Context): Boolean = service != null || isEnabled(context)
+
+    /** The line shown when phone control is off, with the settings button. */
+    const val OFF_LINE_AR =
+        "خدمة الوصول مقفولة، التطبيق مش هيقدر ينفذ أوامر على التليفون. دوس هنا لتفعيلها"
+
+    /** Opens the system accessibility list so he can switch the service on. */
+    fun openSettings(context: Context) {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        }
+    }
+
     fun back(): Boolean = global(AccessibilityService.GLOBAL_ACTION_BACK)
     fun home(): Boolean = global(AccessibilityService.GLOBAL_ACTION_HOME)
     fun recents(): Boolean = global(AccessibilityService.GLOBAL_ACTION_RECENTS)

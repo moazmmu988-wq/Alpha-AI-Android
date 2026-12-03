@@ -13,6 +13,7 @@ class AlphaAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        AppLog.add("acc", "service connected")
         AccessibilityController.service = this
     }
 
@@ -23,6 +24,9 @@ class AlphaAccessibilityService : AccessibilityService() {
     override fun onInterrupt() {}
 
     override fun onUnbind(intent: android.content.Intent?): Boolean {
+        // The system drops the service on a hard kill or a permission change.
+        // The next action waits for a rebind instead of assuming it is gone.
+        AppLog.add("acc", "service unbound")
         AccessibilityController.service = null
         return super.onUnbind(intent)
     }

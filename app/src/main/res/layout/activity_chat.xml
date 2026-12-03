@@ -102,6 +102,32 @@
             android:contentDescription="Chat options" />
     </LinearLayout>
 
+    <!-- Phone control is off: the app cannot act on the phone until it is on -->
+    <LinearLayout
+        android:id="@+id/accessibilityBanner"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:background="#33FF9800"
+        android:padding="12dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/accessibilityBannerText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text_primary"
+            android:textSize="14sp"
+            android:text="خدمة الوصول مقفولة، التطبيق مش هيقدر ينفذ أوامر على التليفون. دوس هنا لتفعيلها" />
+
+        <Button
+            android:id="@+id/accessibilityBannerButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="فعّل خدمة الوصول" />
+    </LinearLayout>
+
     <!-- messages -->
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/chatRecycler"

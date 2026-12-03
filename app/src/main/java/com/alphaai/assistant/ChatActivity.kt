@@ -222,6 +222,26 @@ class ChatActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshModelStatus()
+        refreshAccessibilityBanner()
+    }
+
+    /**
+     * Phone control is checked on every resume, not once at setup: a hard
+     * crash makes Android switch the accessibility service off, so the app
+     * has to notice and say it instead of failing every action in silence.
+     */
+    private fun refreshAccessibilityBanner() {
+        runCatching {
+            val on = AccessibilityController.canAct(this)
+            binding.accessibilityBanner.visibility =
+                if (on) android.view.View.GONE else android.view.View.VISIBLE
+            binding.accessibilityBannerText.text =
+                AccessibilityController.OFF_LINE_AR +
+                    "\nلو التطبيق كان عمل كراش، أندرويد بيفصل الخدمة لوحده - فعّلها تاني من هنا."
+            binding.accessibilityBannerButton.setOnClickListener {
+                AccessibilityController.openSettings(this)
+            }
+        }
     }
 
     // ---------- personas / greeting ----------

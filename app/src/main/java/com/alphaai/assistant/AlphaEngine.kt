@@ -148,6 +148,7 @@ object AlphaEngine {
                 }
             )
             append("\n\n")
+            append(AppGuide.IDENTITY_AR).append("\n\n")
             append(
                 "عندك أدوات بتتحكم في الموبايل. لما المستخدم يطلب حاجة منها، " +
                     "استدعي الأداة بدل ما تقول إنك هتعملها. الأدوات المتاحة:\n"

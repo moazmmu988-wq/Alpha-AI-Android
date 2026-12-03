@@ -1443,6 +1443,14 @@
                         android:text="Check for update" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/appGuideButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textSize="13sp"
+                    android:text="تعريف التطبيق - كل رسالة خطأ معناها إيه" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

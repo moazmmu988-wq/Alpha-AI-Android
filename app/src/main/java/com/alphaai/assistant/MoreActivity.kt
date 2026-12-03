@@ -848,6 +848,15 @@ class MoreActivity : AppCompatActivity() {
                 .show()
         }
 
+        // What the app is, and what every error message means.
+        binding.appGuideButton.setOnClickListener {
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle("تعريف التطبيق")
+                .setMessage(AppGuide.pageText())
+                .setPositiveButton("تمام", null)
+                .show()
+        }
+
         // Update check: queries the GitHub releases API, one-tap in-app update
         binding.checkUpdateButton.setOnClickListener { checkForUpdate(manual = true) }
 

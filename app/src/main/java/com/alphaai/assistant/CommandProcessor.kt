@@ -697,6 +697,11 @@ class CommandProcessor(private val context: Context) {
                 @Suppress("DEPRECATION")
                 pm.getInstalledApplications(0)
             }
+            settingsIntentFor(query)?.let { intent ->
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                launch(intent)
+                return Result(true, if (ar) "فتحت ${settingsLabel(query)} ⚙️" else "Opening ${settingsLabel(query)} ⚙️")
+            }
             val match = findBestApp(pm, apps, query)
             if (match == null) {
                 // Never claim an app is not installed: visibility can hide it,
@@ -718,6 +723,10 @@ class CommandProcessor(private val context: Context) {
             } else {
                 val label = pm.getApplicationLabel(match).toString()
                 val intent = pm.getLaunchIntentForPackage(match.packageName)
+                    ?: Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_LAUNCHER)
+                        .setPackage(match.packageName)
+                        .takeIf { it.resolveActivity(pm) != null }
                 if (intent == null) {
                     Result(true, if (ar) "$label مش بتتفتح من هنا" else "$label cannot be opened from here")
                 } else {
@@ -744,7 +753,12 @@ class CommandProcessor(private val context: Context) {
     ): android.content.pm.ApplicationInfo? {
         val query = stripArticle(normalizeArabic(queryRaw))
         if (query.isBlank()) return null
-        val launchable = apps.filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+        // System apps without a launcher icon are still apps he may name
+        // ("الساعة", "التقويم"), so they are not filtered out here.
+        val launchable = apps.filter {
+            pm.getLaunchIntentForPackage(it.packageName) != null ||
+                (it.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+        }
         APP_ALIASES.forEach { (pkgPart, aliases) ->
             if (aliases.any { stripArticle(normalizeArabic(it)) == query }) {
                 launchable.firstOrNull { it.packageName.contains(pkgPart, ignoreCase = true) }
@@ -762,6 +776,40 @@ class CommandProcessor(private val context: Context) {
             ?.takeIf { (_, label) -> editDistance(label.take(query.length + 2), query) <= 2 }
             ?.first
     }
+
+    /**
+     * A dedicated Settings screen when he names one. Launching the Settings app
+     * and hunting through it is slower and fails more often than the intent.
+     */
+    private fun settingsIntentFor(queryRaw: String): Intent? {
+        val q = stripArticle(normalizeArabic(queryRaw))
+        val hit = SETTINGS_SCREENS.entries.firstOrNull { (_, v) ->
+            v.first.any { stripArticle(normalizeArabic(it)) == q }
+        } ?: return null
+        return runCatching { Intent(hit.value.second) }.getOrNull()
+    }
+
+    private fun settingsLabel(queryRaw: String): String {
+        val q = stripArticle(normalizeArabic(queryRaw))
+        return SETTINGS_SCREENS.values.firstOrNull { v ->
+            v.first.any { stripArticle(normalizeArabic(it)) == q }
+        }?.first?.firstOrNull() ?: queryRaw
+    }
+
+    private val SETTINGS_SCREENS: Map<String, Pair<List<String>, String>> = mapOf(
+        "wifi" to (listOf("واي فاي", "الواي فاي", "wifi", "الشبكة") to android.provider.Settings.ACTION_WIFI_SETTINGS),
+        "bluetooth" to (listOf("بلوتوث", "البلوتوث", "bluetooth") to android.provider.Settings.ACTION_BLUETOOTH_SETTINGS),
+        "battery" to (listOf("البطارية", "بطارية", "battery") to android.provider.Settings.ACTION_BATTERY_SAVER_SETTINGS),
+        "display" to (listOf("الشاشة", "شاشة", "display") to android.provider.Settings.ACTION_DISPLAY_SETTINGS),
+        "sound" to (listOf("الصوت", "صوت", "sound") to android.provider.Settings.ACTION_SOUND_SETTINGS),
+        "apps" to (listOf("التطبيقات", "تطبيقات", "apps") to android.provider.Settings.ACTION_APPLICATION_SETTINGS),
+        "accessibility" to (listOf("إمكانية الوصول", "امكانية الوصول", "accessibility") to android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS),
+        "location" to (listOf("الموقع", "موقع", "location") to android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS),
+        "developer" to (listOf("خيارات المطور", "المطور", "developer") to android.provider.Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS),
+        "storage" to (listOf("التخزين", "storage") to android.provider.Settings.ACTION_INTERNAL_STORAGE_SETTINGS),
+        "data" to (listOf("البيانات", "data") to android.provider.Settings.ACTION_DATA_ROAMING_SETTINGS),
+        "settings" to (listOf("الإعدادات", "الاعدادات", "settings") to android.provider.Settings.ACTION_SETTINGS)
+    )
 
     /** Up to three closest app names, for "تقصد ...؟" instead of a denial. */
     private fun suggestApps(

@@ -31,7 +31,8 @@ object ToolRegistry {
     /** Tools that need the accessibility service to be alive. */
     private val ACCESSIBILITY_TOOLS = setOf(
         "open_notifications", "open_quick_settings", "navigation", "scroll",
-        "lock_phone", "type_text", "power_menu", "screenshot"
+        "lock_phone", "type_text", "power_menu", "screenshot",
+        "read_screen", "tap", "type_text_in", "scroll_screen", "wait_for_screen"
     )
 
     class Tool(
@@ -41,7 +42,9 @@ object ToolRegistry {
         /** Real-world consequences: the user confirms before it runs. */
         val destructive: Boolean = false,
         /** Canonical command for CommandProcessor. */
-        val command: (String) -> String
+        val command: (String) -> String,
+        /** Screen actions run here instead of going through a command string. */
+        val run: ((Context, JSONObject) -> String)? = null
     )
 
     private fun p(type: String, desc: String, values: List<String>? = null): JSONObject {
@@ -70,6 +73,67 @@ object ToolRegistry {
             "open_app", "تفتح تطبيق على الموبايل",
             schema(listOf("app"), "app" to p("string", "اسم التطبيق زي whatsapp أو يوتيوب"))
         ) { "open $it" },
+
+        Tool(
+            "read_screen", "تقرا الشاشة اللي قدامك: النصوص والأزرار والخانات",
+            NO_ARGS,
+            command = { "" },
+            run = { _, _ -> ScreenReader.snapshot() }
+        ),
+
+        Tool(
+            "tap", "تدوس على حاجة على الشاشة باسمها أو بالنص اللي مكتوب عليها",
+            schema(listOf("target"), "target" to p("string", "النص اللي مكتوب على الزرار")),
+            command = { "" },
+            run = { _, args -> ScreenReader.tap(args.optString("target")) }
+        ),
+
+        Tool(
+            "type_text_in", "تكتب في خانة على الشاشة",
+            schema(
+                listOf("text"),
+                "text" to p("string", "النص اللي هيتكتب"),
+                "target" to p("string", "اسم الخانة أو النص اللي جنبها (اختياري)"),
+                "clear" to p("string", "امسح اللي مكتوب الأول: نعم أو لا")
+            ),
+            command = { "" },
+            run = { _, args ->
+                val clear = args.optString("clear").contains("نعم") ||
+                    args.optString("clear").equals("yes", true) ||
+                    args.optString("clear").equals("true", true)
+                ScreenReader.typeInto(
+                    args.optString("text"),
+                    args.optString("target").ifBlank { null },
+                    clear
+                )
+            }
+        ),
+
+        Tool(
+            "scroll_screen", "تعمل سكرول في الشاشة لفوق أو لتحت",
+            schema(
+                listOf("direction"),
+                "direction" to p("string", "لفوق أو لتحت", listOf("لفوق", "لتحت"))
+            ),
+            command = { "" },
+            run = { _, args ->
+                ScreenReader.scroll(args.optString("direction").contains("تحت"))
+            }
+        ),
+
+        Tool(
+            "wait_for_screen", "تستنى لحد ما نص معين يظهر على الشاشة",
+            schema(
+                listOf("text"),
+                "text" to p("string", "النص اللي مستني ظهوره"),
+                "seconds" to p("string", "أقصى وقت انتظار بالثواني")
+            ),
+            command = { "" },
+            run = { _, args ->
+                val secs = args.optString("seconds").toLongOrNull()?.coerceIn(1, 20) ?: 8
+                ScreenReader.waitFor(args.optString("text"), secs * 1000)
+            }
+        ),
 
         Tool(
             "list_apps", "تجبلك قائمة التطبيقات المتثبتة على الموبايل",
@@ -391,6 +455,17 @@ object ToolRegistry {
         if (name in ACCESSIBILITY_TOOLS && !AccessibilityController.canAct(context)) {
             AppLog.add("action", "$name refused: accessibility service off")
             return "⚠️ " + AccessibilityController.OFF_LINE_AR
+        }
+        tool.run?.let { runner ->
+            CrashLogger.breadcrumb(context, "screen: ${tool.name}")
+            AppLog.add("action", "${tool.name} ${args.toString().take(120)}")
+            val out = runCatching { runner(context, args) }
+                .getOrElse { e ->
+                    AppLog.add("action", "${tool.name} failed: ${e.javaClass.simpleName}")
+                    "⚠️ مقدرتش أنفذ ${tool.ar} 🙏"
+                }
+            CrashLogger.clearBreadcrumb(context)
+            return out
         }
         val command = runCatching { tool.command(argFor(tool, args)) }.getOrDefault("")
         // A breadcrumb names the exact action if the process dies inside it:

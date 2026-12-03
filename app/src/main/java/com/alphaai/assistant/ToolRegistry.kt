@@ -376,7 +376,7 @@ object ToolRegistry {
         val command = runCatching { tool.command(argFor(tool, args)) }.getOrDefault("")
         // A breadcrumb names the exact action if the process dies inside it:
         // a device action must never be a mystery crash.
-        CrashLogger.breadcrumb(context, "action: $name")
+        CrashLogger.breadcrumb(context, "action: $name $command")
         AppLog.add("action", "$name -> $command")
         return try {
             val result = CommandProcessor(context).process(command)
@@ -386,6 +386,7 @@ object ToolRegistry {
         } catch (e: Throwable) {
             // Exception was not enough: an Error here used to close the app.
             AppLog.add("action", "$name failed: ${e.javaClass.simpleName}: ${e.message}")
+            CrashLogger.clearBreadcrumb(context)
             "⚠️ مقدرتش أنفذ ${tool.ar} 🙏"
         }
     }

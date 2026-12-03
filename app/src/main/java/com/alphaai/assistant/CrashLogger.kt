@@ -206,6 +206,11 @@ object CrashLogger {
 
     // ---------- breadcrumbs (native-crash detection) ----------
 
+    /** Breadcrumb for callers that have no Context; uses the app context. */
+    fun breadcrumb(action: String) {
+        appContext?.let { breadcrumb(it, action) }
+    }
+
     fun breadcrumb(context: Context, action: String) {
         runCatching {
             File(context.filesDir, BREADCRUMB_FILE)
@@ -215,6 +220,11 @@ object CrashLogger {
 
     fun clearBreadcrumb(context: Context) {
         runCatching { File(context.filesDir, BREADCRUMB_FILE).delete() }
+    }
+
+    /** Clears the breadcrumb for callers without a Context. */
+    fun clearBreadcrumb() {
+        appContext?.let { clearBreadcrumb(it) }
     }
 
     fun rawBreadcrumb(context: Context): String? = runCatching {
@@ -278,6 +288,10 @@ object CrashLogger {
         return buildString {
             append("The app was closed by the system during its last run ")
             append("(no Java crash - usually low memory or a native crash).\n\n")
+            // The line the user reads on screen: the last step that never
+            // reported back is the step that killed the process.
+            append("آخر خطوة قبل الإغلاق: ").append(breadcrumb).append("\n")
+            exitReason(context)?.let { append("Android says: ").append(it).append('\n') }
             append("It was busy with: ").append(breadcrumb).append('\n')
             if (modelId != null) {
                 append("\nModel ").append(modelId)
@@ -303,7 +317,7 @@ object CrashLogger {
      */
     fun reportFile(context: Context): File? {
         val report = pendingReport(context)
-            ?: "No crash was recorded in this run.\n"
+            ?: "مفيش كراش مسجل في الفتحة دي.\nNo crash was recorded in this run.\n"
         return runCatching {
             val dir = File(context.cacheDir, "logs").apply { mkdirs() }
             val file = File(dir, "alpha-ai-crash.txt")

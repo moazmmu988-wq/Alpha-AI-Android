@@ -296,7 +296,7 @@ object AlphaEngine {
         commands: CommandProcessor,
         action: Action
     ): String {
-        CrashLogger.breadcrumb(context, "action:" + action.verb)
+        CrashLogger.breadcrumb(context, "action: ${action.verb} ${action.arg}")
             val commandText = when (action.verb) {
                 "open" -> "open ${action.arg}"
                 "call" -> "call ${action.arg}"

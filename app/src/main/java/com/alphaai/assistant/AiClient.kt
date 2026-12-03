@@ -227,6 +227,9 @@ class AiClient(private val prefs: Prefs) {
             }
             last
         } catch (e: Exception) {
+            // A plain network failure is not a crash: never leave a breadcrumb
+            // that would be read as "the app died here" on the next launch.
+            CrashLogger.clearBreadcrumb()
             Result.Failed(e.javaClass.simpleName, p.label, KIND_NETWORK)
         }
     }
@@ -332,6 +335,9 @@ class AiClient(private val prefs: Prefs) {
                 usedModel
             )
         } catch (e: Exception) {
+            // A plain network failure is not a crash: never leave a breadcrumb
+            // that would be read as "the app died here" on the next launch.
+            CrashLogger.clearBreadcrumb()
             Result.Failed(e.javaClass.simpleName, p.label, KIND_NETWORK)
         }
     }
@@ -363,7 +369,11 @@ class AiClient(private val prefs: Prefs) {
             .header("Content-Type", "application/json")
             .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
             .build()
+        // If the process dies inside this call (native socket or TLS crash),
+        // the next launch names it instead of guessing.
+        CrashLogger.breadcrumb("request: ${p.id}/$askedModel")
         client.newCall(request).execute().use { response ->
+            CrashLogger.clearBreadcrumb()
             val text = response.body?.string().orEmpty()
             AppLog.add("api", "${p.id}/$askedModel -> ${response.code} ${rolesOf(bodyJson)}")
             when {

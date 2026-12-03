@@ -11,6 +11,8 @@ import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.appcompat.app.AppCompatActivity
 import com.alphaai.assistant.databinding.ActivityMoreBinding
 import java.util.Locale
@@ -620,19 +622,11 @@ class MoreActivity : AppCompatActivity() {
             }
         }
 
-        // Update check (opens the releases page - newest APK is always there)
-        binding.checkUpdateButton.setOnClickListener {
-            runCatching {
-                startActivity(
-                    Intent(
-                        Intent.ACTION_VIEW,
-                        android.net.Uri.parse(
-                            "https://github.com/moazmmu988-wq/Alpha-AI-Android/releases/latest"
-                        )
-                    )
-                )
-            }
-        }
+        // Update check: queries the GitHub releases API, one-tap in-app update
+        binding.checkUpdateButton.setOnClickListener { checkForUpdate(manual = true) }
+
+        // Privacy: everything stays on-device - show the full story
+        binding.privacyButton.setOnClickListener { showPrivacyPage() }
 
         // Feedback
         binding.feedbackButton.setOnClickListener {
@@ -666,6 +660,53 @@ class MoreActivity : AppCompatActivity() {
             refreshBlockedText()
             Toast.makeText(this, "All models unblocked", Toast.LENGTH_SHORT).show()
         }
+    }
+
+    /** Manual update check with visible result. */
+    private fun checkForUpdate(manual: Boolean) {
+        val current = appVersion()
+        Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
+        androidx.lifecycle.lifecycleScope.launch {
+            val update = UpdateChecker.check(current)
+            if (update == null) {
+                if (manual) {
+                    AlertDialog.Builder(this@MoreActivity)
+                        .setTitle("Alpha AI v$current")
+                        .setMessage("دي أحدث نسخة ✅\nYou're on the latest version.")
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+                return@launch
+            }
+            AlertDialog.Builder(this@MoreActivity)
+                .setTitle("تحديث جديد: v${update.version} 🎉")
+                .setMessage(
+                    "النسخة الحالية: v$current\n\n" +
+                        update.notes.ifBlank { "اضغط تحديث للتحميل والتثبيت." }
+                )
+                .setPositiveButton("حدّث دلوقتي") { _, _ ->
+                    UpdateChecker.downloadAndInstall(this@MoreActivity, update)
+                }
+                .setNegativeButton("بعدين", null)
+                .show()
+        }
+    }
+
+    /** The privacy story: what runs where, in plain Egyptian Arabic. */
+    private fun showPrivacyPage() {
+        AlertDialog.Builder(this)
+            .setTitle("الخصوصية في Alpha AI 🔒")
+            .setMessage(
+                "• الشات والردود: النموذج بيشتغل على موبايلك، مفيش كلمة بتخرج بره الجهاز.\n" +
+                    "• الصوت: التعرف والنطق بيتم على الجهاز (صوت HD بالكامل على موبايلك).\n" +
+                    "• مفيش حسابات، مفيش تسجيل، مفيش تحليلات، مفيش إعلانات.\n" +
+                    "• المحادثات متخزنة محليًا بس، وتقدر تمسحها من الإعدادات.\n" +
+                    "• الإنترنت بيستخدم فقط لتحميل الموديلات، التحديثات، أو الـ cloud API لو فعلته بنفسك بمفتاحك.\n\n" +
+                    "Everything runs on your device. No accounts, no analytics, no ads. " +
+                    "Internet is used only for model downloads, updates, or your own cloud API key."
+            )
+            .setPositiveButton("تمام", null)
+            .show()
     }
 
     override fun onResume() {

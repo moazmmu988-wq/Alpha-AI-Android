@@ -10,6 +10,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.alphaai.assistant.databinding.ActivityMainBinding
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 
 class MainActivity : AppCompatActivity() {
 
@@ -24,7 +26,14 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = Prefs(this)
+
+        // First run: onboarding before anything else
+        if (!prefs.onboardingDone) {
+            startActivity(Intent(this, OnboardingActivity::class.java))
+        }
+
         showCrashReportIfAny()
+        maybeCheckForUpdate()
 
         // Ask for every runtime permission once, on first launch
         if (!prefs.permissionsAsked) {
@@ -78,6 +87,30 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Once a day: check GitHub releases for a newer version. */
+    private fun maybeCheckForUpdate() {
+        val today = System.currentTimeMillis() / (24L * 60 * 60 * 1000)
+        if (prefs.lastUpdateCheckDay == today) return
+        prefs.lastUpdateCheckDay = today
+        val current = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
+        }.getOrDefault("0")
+        androidx.lifecycle.lifecycleScope.launch {
+            val update = UpdateChecker.check(current) ?: return@launch
+            androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
+                .setTitle("تحديث جديد: Alpha AI ${update.version} 🎉")
+                .setMessage(
+                    "فيه نسخة أحدث من التطبيق (${update.version}).\n\n" +
+                        update.notes.ifBlank { "اضغط تحديث وهيتم التحميل والتثبيت." }
+                )
+                .setPositiveButton("حدّث دلوقتي") { _, _ ->
+                    UpdateChecker.downloadAndInstall(this@MainActivity, update)
+                }
+                .setNegativeButton("بعدين", null)
+                .show()
+        }
+    }
+
     private fun defaultPersona(): Persona =
         runCatching { Persona.valueOf(prefs.defaultPersona) }.getOrDefault(Persona.KITTY)
 
@@ -115,8 +148,21 @@ class MainActivity : AppCompatActivity() {
         // Only a leftover from a risky native operation earns a block -
         // a download breadcrumb just means the user swiped the app away.
         if (CrashLogger.breadcrumbIsNativeRisk(this)) {
-            CrashLogger.breadcrumbModelId(this)?.let {
-                CrashLogger.blockModel(this, it, "process died during this model")
+            CrashLogger.breadcrumbModelId(this)?.let { blockedId ->
+                CrashLogger.blockModel(this, blockedId, "process died during this model")
+                // Self-heal: if the blocked model was the active one, switch
+                // to the largest downloaded model that safely fits instead of
+                // leaving the app brainless.
+                if (prefs.activeModelId == blockedId) {
+                    val mm = ModelManager(this, prefs)
+                    val replacement = ModelCatalog.MODELS
+                        .filter { it.id != blockedId }
+                        .filter { mm.isDownloaded(it.id) }
+                        .filter { it.id !in CrashLogger.blockedModels(this) }
+                        .filter { AlphaEngine.modelFitsDevice(this, it) }
+                        .maxByOrNull { it.totalBytes }
+                    prefs.activeModelId = replacement?.id
+                }
             }
         }
         val short = if (report.length > 1600) report.take(1600) + "\n…" else report

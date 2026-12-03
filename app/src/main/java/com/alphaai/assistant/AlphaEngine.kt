@@ -2,6 +2,7 @@ package com.alphaai.assistant
 
 import android.app.ActivityManager
 import android.content.Context
+import android.content.Intent
 import dev.ffmpegkit.llama.LlamaConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -285,15 +286,39 @@ object AlphaEngine {
         model: ModelCatalog.LocalModel,
         prefs: Prefs,
         context: Context? = null
-    ): LlamaConfig =
-        LlamaConfig(
-            contextSize = effectiveContextSize(model, prefs, context),
-            threads = effectiveThreads(prefs),
+    ): LlamaConfig {
+        var ctxSize = effectiveContextSize(model, prefs, context)
+        var threads = effectiveThreads(prefs)
+        lastBatterySaver = false
+        if (context != null && batteryLow(context)) {
+            // Battery saver: inference is the heaviest thing a phone can do -
+            // cut threads and context rather than dying mid-answer.
+            ctxSize = ctxSize.coerceAtMost(1024)
+            threads = threads.coerceAtMost(2)
+            lastBatterySaver = true
+        }
+        return LlamaConfig(
+            contextSize = ctxSize,
+            threads = threads,
             temperature = prefs.genTemperature,
             topP = prefs.genTopP,
             topK = prefs.genTopK,
             seed = prefs.genSeed
         )
+    }
+
+    /** True under 15% battery and not charging. */
+    private fun batteryLow(context: Context): Boolean = runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE)
+            as android.os.BatteryManager
+        val pct = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val status = context.registerReceiver(
+            null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+        )?.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1) ?: -1
+        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == android.os.BatteryManager.BATTERY_STATUS_FULL
+        pct in 1..14 && !charging
+    }.getOrDefault(false)
 
     /** Auto = half the CPU cores (stable range 2-6); manual = the slider. */
     private fun effectiveThreads(prefs: Prefs): Int =
@@ -339,6 +364,14 @@ object AlphaEngine {
             .trim()
         return spoken to actions
     }
+
+    /** Actions with real-world consequences: always need user confirmation. */
+    val DESTRUCTIVE_ACTIONS = setOf("call", "whatsapp", "lock")
+
+    /** True when the last reply was generated in battery-saver mode. */
+    @Volatile
+    var lastBatterySaver: Boolean = false
+        private set
 
     private val KNOWN_ACTIONS = setOf(
         "open", "call", "alarm", "timer", "remind", "search",

@@ -49,6 +49,9 @@ class AssistantService : Service(), VoiceManager.Listener {
     private var busy = false
     private var stopAfterSpeech = false
 
+    /** Destructive actions waiting for a spoken yes/no from the user. */
+    private var pendingRisky: List<AlphaEngine.Action>? = null
+
     /** Failsafe: never leave the mic closed forever if a callback is lost. */
     private val busyWatchdog = Runnable {
         if (busy) {
@@ -239,6 +242,33 @@ class AssistantService : Service(), VoiceManager.Listener {
         // Mic stays closed from here until the spoken answer finishes.
         setBusy()
         stopListening()
+
+        // A destructive action is waiting for spoken confirmation
+        pendingRisky?.let { risky ->
+            val lower = text.lowercase()
+            val yes = listOf("أيوه", "ايوه", "آيوه", "نعم", "اوكي", "تمام", "yes", "ok", "نفذ")
+                .any { lower.contains(it) }
+            val no = listOf("لأ", "لا", "كانسل", "إلغاء", "الغي", "no", "cancel")
+                .any { lower.contains(it) }
+            when {
+                yes -> {
+                    pendingRisky = null
+                    val results = AlphaEngine.executeActions(this, risky)
+                    speakAndResume(results.joinToString(" ").ifBlank { "اتنفذ ✅" })
+                    return
+                }
+                no -> {
+                    pendingRisky = null
+                    speakAndResume("تمام، ملغي ✋")
+                    return
+                }
+                else -> {
+                    speakAndResume("مفهمتش - أنفذ ولا ألغي؟ قول أيوه أو لأ.")
+                    return
+                }
+            }
+        }
+
         val result = commands.process(text)
         if (result.handled && result.needsPermission == null) {
             speakAndResume(result.reply)
@@ -265,10 +295,26 @@ class AssistantService : Service(), VoiceManager.Listener {
                 val reply = AlphaEngine.chat(
                     this@AssistantService, modelManager, model, emptyList(), text, persona, prefs
                 )
-                if (reply.actions.isNotEmpty()) {
-                    AlphaEngine.executeActions(this@AssistantService, reply.actions)
+                // Safety: destructive actions need a spoken yes first
+                val risky = reply.actions.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
+                val safe = reply.actions - risky.toSet()
+                if (safe.isNotEmpty()) {
+                    AlphaEngine.executeActions(this@AssistantService, safe)
                 }
-                reply.spokenText.ifBlank { "اتنفذ ✅" }
+                var spoken = reply.spokenText.ifBlank { "اتنفذ ✅" }
+                if (risky.isNotEmpty()) {
+                    pendingRisky = risky
+                    val what = risky.joinToString(" و ") { a ->
+                        when (a.verb) {
+                            "call" -> "مكالمة ${a.arg}"
+                            "whatsapp" -> "واتساب لـ ${a.arg}"
+                            "lock" -> "قفل الموبايل"
+                            else -> a.verb
+                        }
+                    }
+                    spoken = "$spoken الأمر ده فيه $what - متأكد أنفذه؟ قول أيوه أو لأ."
+                }
+                spoken
             } catch (e: Exception) {
                 "حصل خطأ في النموذج المحلي. جرب تاني."
             }

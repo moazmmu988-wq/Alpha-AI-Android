@@ -202,6 +202,21 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_WHATS_NEW, "") ?: ""
         set(value) = sp.edit().putString(KEY_WHATS_NEW, value).apply()
 
+    /** First-run onboarding completed. */
+    var onboardingDone: Boolean
+        get() = sp.getBoolean(KEY_ONBOARDING_DONE, false)
+        set(value) = sp.edit().putBoolean(KEY_ONBOARDING_DONE, value).apply()
+
+    /** Day-of-epoch when the auto update check last ran (max once a day). */
+    var lastUpdateCheckDay: Long
+        get() = sp.getLong(KEY_UPDATE_CHECK_DAY, 0L)
+        set(value) = sp.edit().putLong(KEY_UPDATE_CHECK_DAY, value).apply()
+
+    /** True while an accessibility confirmation is pending user approval. */
+    var pendingDestructiveAction: String
+        get() = sp.getString(KEY_PENDING_DESTRUCTIVE, "") ?: ""
+        set(value) = sp.edit().putString(KEY_PENDING_DESTRUCTIVE, value).apply()
+
     // ---- session stats ----
 
     var totalTokensGenerated: Long
@@ -217,6 +232,7 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putFloat(KEY_TOTAL_TOKSEC, value).apply()
 
     /** Resets every changeable setting to its default (keeps models, keys, history). */
+    @Suppress("UNCHECKED_CAST")
     fun resetSettings() {
         val keepKeys = setOf(
             KEY_API_BASE, KEY_API_KEY, KEY_API_MODEL, KEY_MODELS, KEY_ACTIVE_MODEL,
@@ -232,7 +248,6 @@ class Prefs(context: Context) {
                 is Long -> e.putLong(k, v)
                 is Float -> e.putFloat(k, v)
                 is Boolean -> e.putBoolean(k, v)
-                @Suppress("UNCHECKED_CAST")
                 is Set<*> -> e.putStringSet(k, v as Set<String>)
             }
         }
@@ -309,6 +324,9 @@ class Prefs(context: Context) {
         private const val KEY_TOTAL_TOKENS = "total_tokens_generated"
         private const val KEY_TOTAL_REPLIES = "total_replies_generated"
         private const val KEY_TOTAL_TOKSEC = "total_toksec"
+        private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_UPDATE_CHECK_DAY = "update_check_day"
+        private const val KEY_PENDING_DESTRUCTIVE = "pending_destructive"
 
         const val DEFAULT_API_BASE = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-4o-mini"

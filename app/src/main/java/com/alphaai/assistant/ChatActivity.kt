@@ -696,9 +696,11 @@ class ChatActivity : AppCompatActivity() {
                     else ""
                 addAiMessage(spoken + speedNote, speak = false)
                 speak(spoken)
+                if (AlphaEngine.lastBatterySaver) {
+                    addAiMessage("🔋 البطارية ضعيفة، فاشتغلت بوضع توفير الطاقة (أبطأ شوية بس بيوفر).")
+                }
                 if (reply.actions.isNotEmpty()) {
-                    AlphaEngine.executeActions(this@ChatActivity, reply.actions)
-                        .forEach { addAiMessage(it) }
+                    confirmThenExecute(reply.actions)
                 }
             } catch (e: AlphaEngine.TooHeavyException) {
                 stopThinkingUi()
@@ -743,12 +745,42 @@ class ChatActivity : AppCompatActivity() {
             addAiMessage(spoken.ifBlank { "اتنفذ ✅" }, speak = false)
             speak(spoken)
             if (actions.isNotEmpty()) {
-                AlphaEngine.executeActions(this@ChatActivity, actions)
-                    .forEach { addAiMessage(it) }
+                confirmThenExecute(actions)
             }
             persistHistory()
             scrollToBottom()
         }
+    }
+
+    /**
+     * Safety layer: phone actions with real-world consequences (calls,
+     * WhatsApp, locking) never run silently - the user confirms first.
+     */
+    private fun confirmThenExecute(actions: List<AlphaEngine.Action>) {
+        val risky = actions.filter { it.verb in AlphaEngine.DESTRUCTIVE_ACTIONS }
+        val safe = actions - risky.toSet()
+        if (safe.isNotEmpty()) {
+            AlphaEngine.executeActions(this, safe).forEach { addAiMessage(it) }
+        }
+        if (risky.isEmpty()) return
+        val description = risky.joinToString("، ") { a ->
+            when (a.verb) {
+                "call" -> "مكالمة ${a.arg}"
+                "whatsapp" -> "فتح واتساب على ${a.arg}"
+                "lock" -> "قفل الموبايل"
+                else -> a.verb
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("تأكيد الأمر ⚠️")
+            .setMessage("عايزني أنفذ: $description؟")
+            .setPositiveButton("نفذ") { _, _ ->
+                AlphaEngine.executeActions(this, risky).forEach { addAiMessage(it) }
+            }
+            .setNegativeButton("إلغاء") { _, _ ->
+                addAiMessage("تمام، مكنش فيه تنفيذ ✋")
+            }
+            .show()
     }
 
     private fun regenerate() {

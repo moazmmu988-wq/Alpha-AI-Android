@@ -15,9 +15,12 @@ import java.util.concurrent.TimeUnit
  * a custom endpoint). The base URL and model come from [Prefs]; the key is
  * read from the encrypted store and never logged.
  *
- * The caller gets a typed result, not a string, because "the cloud did not
- * answer" has to fall back to the phone model instead of being printed as if
- * it were the assistant's reply.
+ * Two things this class owns, because they were the two ways the app broke on
+ * a real phone:
+ * - a busy provider (502/503/504) is retried, then answered by another model
+ *   from the provider's own live list, never by a hardcoded name;
+ * - a failure is a typed result with a [Result.Failed.kind], so no screen ever
+ *   prints the provider's JSON at the user.
  */
 class AiClient(private val prefs: Prefs) {
 
@@ -26,14 +29,20 @@ class AiClient(private val prefs: Prefs) {
             val text: String,
             val provider: String,
             /** Status lines from any tool the model called on the way here. */
-            val outcomes: List<String> = emptyList()
+            val outcomes: List<String> = emptyList(),
+            /** Which model actually answered (may differ from the configured one). */
+            val model: String = ""
         ) : Result()
+
         /** 429: the free daily/minute quota is gone. */
         data class RateLimited(val retryAfterSec: Long?, val provider: String) : Result()
+
         /** No key saved yet - the app must show where to get one. */
         data class NoKey(val provider: String, val signupUrl: String) : Result()
+
         /** 401/403: the key is wrong or revoked. */
         data class BadKey(val provider: String, val detail: String) : Result()
+
         /** Offline, timeout, 5xx, anything else. [kind] says which failure. */
         data class Failed(
             val detail: String,
@@ -44,6 +53,9 @@ class AiClient(private val prefs: Prefs) {
 
     data class ChatTurn(val role: String, val content: String)
 
+    /** One function call the model asked for. */
+    data class ToolCall(val id: String, val name: String, val args: JSONObject)
+
     companion object {
         const val KIND_NETWORK = "network"
         const val KIND_MODEL = "model"
@@ -51,10 +63,10 @@ class AiClient(private val prefs: Prefs) {
         const val KIND_REQUEST = "request"
         const val KIND_SERVER = "server"
         const val KIND_OTHER = "other"
-    }
 
-    /** One function call the model asked for. */
-    data class ToolCall(val id: String, val name: String, val args: JSONObject)
+        /** The one line a person sees when every model was busy. */
+        const val BUSY_AR = "السيرفر مشغول دلوقتي، جرب بعد دقيقة."
+    }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
@@ -63,6 +75,14 @@ class AiClient(private val prefs: Prefs) {
         .build()
 
     private fun provider(): CloudProvider = CloudProviders.byId(prefs.cloudProvider)
+
+    private fun baseUrl(): String {
+        val p = provider()
+        return if (p.id == CloudProviders.CUSTOM) prefs.apiBase.trimEnd('/')
+        else p.baseUrl.trimEnd('/')
+    }
+
+    private fun model(): String = prefs.effectiveCloudModel()
 
     /**
      * The message list every request sends.
@@ -82,17 +102,42 @@ class AiClient(private val prefs: Prefs) {
         return messages
     }
 
-    private fun baseUrl(): String {
-        val p = provider()
-        return if (p.id == CloudProviders.CUSTOM) prefs.apiBase.trimEnd('/')
-        else p.baseUrl.trimEnd('/')
+    /**
+     * Which model names to try, in order: the configured one, then the
+     * lightest flash/lite model the provider itself lists, then a second
+     * alternative. Names come from the live list, so a retired model name
+     * cannot brick the app.
+     */
+    suspend fun candidateModels(): List<String> {
+        val first = model()
+        val live = runCatching { listModels() }.getOrDefault(emptyList())
+        val light = live.filter {
+            val id = it.lowercase()
+            (id.contains("flash") || id.contains("lite")) &&
+                !id.contains("image") && !id.contains("embedding")
+        }
+        val lite = light.firstOrNull { it.lowercase().contains("lite") }
+        return (listOf(first) + listOfNotNull(lite) + light)
+            .filter { it.isNotBlank() }
+            .distinct()
+            .take(3)
     }
 
-    private fun model(): String = prefs.effectiveCloudModel()
+    /** The lightest model the provider lists, for setup tests and first run. */
+    suspend fun lightModel(): String? {
+        val live = runCatching { listModels() }.getOrDefault(emptyList())
+        val light = live.filter {
+            val id = it.lowercase()
+            (id.contains("flash") || id.contains("lite")) &&
+                !id.contains("image") && !id.contains("embedding")
+        }
+        return light.firstOrNull { it.lowercase().contains("lite") }
+            ?: light.firstOrNull()
+    }
 
     /**
      * One chat turn in the cloud. Never throws: every failure comes back as a
-     * typed result so the caller can fall back to the on-device model.
+     * typed result.
      */
     suspend fun chatDetailed(
         history: List<ChatTurn>,
@@ -104,41 +149,23 @@ class AiClient(private val prefs: Prefs) {
 
         try {
             val messages = messagesFrom(systemPrompt, history)
-            val bodyJson = JSONObject()
-                .put("model", model())
-                .put("messages", messages)
-                .put("temperature", 0.7)
-            val request = Request.Builder()
-                .url(baseUrl() + "/chat/completions")
-                .header("Authorization", "Bearer $key")
-                .apply { if (p.id == CloudProviders.GEMINI) header("x-goog-api-key", key) }
-                .header("Content-Type", "application/json")
-                .post(bodyJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                val text = response.body?.string().orEmpty()
-                when {
-                    response.code == 429 -> Result.RateLimited(
-                        response.header("Retry-After")?.toLongOrNull(), p.label
-                    )
-                    response.code == 401 || response.code == 403 ->
-                        Result.BadKey(p.label, "المفتاح مرفوض (${response.code}). اعمله تاني وحطه من جديد.")
-                    !response.isSuccessful -> Result.Failed(
-                        "${response.code}: ${shortError(text)}", p.label
-                    )
-                    else -> {
-                        val choices = JSONObject(text).optJSONArray("choices")
-                        val content = choices?.optJSONObject(0)
-                            ?.optJSONObject("message")
-                            ?.optString("content")
-                        if (content.isNullOrBlank()) Result.Failed("رد فاضي", p.label)
-                        else Result.Ok(content.trim(), p.label)
-                    }
+            var last: Result = Result.Failed("", p.label, KIND_OTHER)
+            for (candidate in candidateModels()) {
+                val body = JSONObject()
+                    .put("model", candidate)
+                    .put("messages", messages)
+                    .put("temperature", 0.7)
+                last = post(key, body).result
+                if (last is Result.Ok) {
+                    return@withContext Result.Ok(last.text, last.provider, last.outcomes, candidate)
                 }
+                // Only a busy or unknown model is worth another model name.
+                val kind = (last as? Result.Failed)?.kind
+                if (kind != KIND_SERVER && kind != KIND_MODEL) return@withContext last
             }
+            last
         } catch (e: Exception) {
-            Result.Failed(e.javaClass.simpleName, p.label)
+            Result.Failed(e.javaClass.simpleName, p.label, KIND_NETWORK)
         }
     }
 
@@ -162,27 +189,39 @@ class AiClient(private val prefs: Prefs) {
         try {
             val messages = messagesFrom(systemPrompt, history)
 
-            val toolBody = JSONObject()
-                .put("model", model())
-                .put("messages", messages)
-                .put("temperature", 0.7)
-                .put("tools", tools)
-                .put("tool_choice", "auto")
-            var first = post(key, toolBody)
-            // A provider whose model has no function calling answers 400. The
-            // reply then comes from plain text and the [[action]] fallback.
-            val firstFailure = first.result as? Result.Failed
-            if (firstFailure != null &&
-                (firstFailure.detail.contains("tool", true) || firstFailure.detail.startsWith("400"))
-            ) {
-                val plain = JSONObject()
-                    .put("model", model())
+            var first: Raw = Raw(Result.Failed("", p.label, KIND_OTHER), emptyList(), JSONArray())
+            var usedModel = model()
+            for (candidate in candidateModels()) {
+                val toolBody = JSONObject()
+                    .put("model", candidate)
                     .put("messages", messages)
                     .put("temperature", 0.7)
-                first = post(key, plain)
+                    .put("tools", tools)
+                    .put("tool_choice", "auto")
+                first = post(key, toolBody)
+                usedModel = candidate
+                // A provider whose model has no function calling answers 400.
+                // The reply then comes from plain text and the [[action]]
+                // fallback, which is still wired in the activities.
+                val failure = first.result as? Result.Failed
+                if (failure != null &&
+                    (failure.kind == KIND_REQUEST || failure.detail.contains("tool", true))
+                ) {
+                    val plain = JSONObject()
+                        .put("model", candidate)
+                        .put("messages", messages)
+                        .put("temperature", 0.7)
+                    first = post(key, plain)
+                }
+                if (first.result is Result.Ok) break
+                val kind = (first.result as? Result.Failed)?.kind
+                if (kind != KIND_SERVER && kind != KIND_MODEL) return@withContext first.result
             }
             if (first.result !is Result.Ok) return@withContext first.result
-            if (first.calls.isEmpty()) return@withContext first.result
+            if (first.calls.isEmpty()) {
+                val ok = first.result as Result.Ok
+                return@withContext Result.Ok(ok.text, p.label, emptyList(), usedModel)
+            }
 
             val outcomes = runCatching {
                 withContext(Dispatchers.Main) { onToolCalls(first.calls) }
@@ -207,7 +246,7 @@ class AiClient(private val prefs: Prefs) {
             val second = post(
                 key,
                 JSONObject()
-                    .put("model", model())
+                    .put("model", usedModel)
                     .put("messages", messages)
                     .put("temperature", 0.7)
             )
@@ -215,16 +254,32 @@ class AiClient(private val prefs: Prefs) {
             Result.Ok(
                 spoken.ifBlank { outcomes.joinToString("\n").ifBlank { "اتنفذ ✅" } },
                 p.label,
-                outcomes
+                outcomes,
+                usedModel
             )
         } catch (e: Exception) {
-            Result.Failed(e.javaClass.simpleName, p.label)
+            Result.Failed(e.javaClass.simpleName, p.label, KIND_NETWORK)
         }
     }
 
     private class Raw(val result: Result, val calls: List<ToolCall>, val raw: JSONArray)
 
+    /**
+     * One request. A busy provider (502/503/504) gets two more tries with a
+     * short backoff before anything else is decided.
+     */
     private fun post(key: String, bodyJson: JSONObject): Raw {
+        var attempt = 0
+        while (true) {
+            val raw = postOnce(key, bodyJson)
+            val busy = (raw.result as? Result.Failed)?.kind == KIND_SERVER
+            if (!busy || attempt >= 2) return raw
+            Thread.sleep(if (attempt == 0) 1_000L else 3_000L)
+            attempt++
+        }
+    }
+
+    private fun postOnce(key: String, bodyJson: JSONObject): Raw {
         val p = provider()
         val request = Request.Builder()
             .url(baseUrl() + "/chat/completions")
@@ -241,13 +296,14 @@ class AiClient(private val prefs: Prefs) {
                     emptyList(), JSONArray()
                 )
                 response.code == 401 || response.code == 403 -> return Raw(
-                    Result.BadKey(p.label, "المفتاح مرفوض (${response.code}). اعمله تاني وحطه من جديد."),
+                    Result.BadKey(p.label, "المفتاح مرفوض (${response.code})."),
                     emptyList(), JSONArray()
                 )
                 !response.isSuccessful -> {
                     val message = shortError(text)
+                    val kind = kindOf(response.code, message)
                     return Raw(
-                        Result.Failed("${response.code}: $message", p.label, kindOf(response.code, message)),
+                        Result.Failed("${response.code}: $message", p.label, kind),
                         emptyList(), JSONArray()
                     )
                 }
@@ -270,7 +326,9 @@ class AiClient(private val prefs: Prefs) {
                 }
             }
             if (content.isBlank() && calls.isEmpty()) {
-                return Raw(Result.Failed("رد فاضي", p.label), emptyList(), JSONArray())
+                return Raw(
+                    Result.Failed("رد فاضي", p.label, KIND_OTHER), emptyList(), JSONArray()
+                )
             }
             return Raw(Result.Ok(content, p.label), calls, callsJson)
         }
@@ -281,14 +339,24 @@ class AiClient(private val prefs: Prefs) {
         when (val r = chatDetailed(history, systemPrompt)) {
             is Result.Ok -> r.text
             is Result.NoKey -> "مفيش مفتاح ${r.provider} متسجل. اعمل واحد مجاني من ${r.signupUrl}"
-            is Result.BadKey -> r.detail
-            is Result.RateLimited -> "حد الطلبات المجانية خلص دلوقتي (${r.provider})."
-            is Result.Failed -> "مش قادر أوصل للسحابة (${r.detail})."
+            is Result.BadKey -> "المفتاح مرفوض."
+            is Result.RateLimited -> "الحصة خلصت النهاردة."
+            is Result.Failed -> failureLine(r)
         }
+
+    /** One Arabic line per failure kind. Never the provider's own text. */
+    fun failureLine(res: Result.Failed): String = when (res.kind) {
+        KIND_BADKEY -> "المفتاح مرفوض أو ملغي. اعمله تاني وحطه من جديد."
+        KIND_MODEL -> "اسم الموديل مش موجود عند المزوّد. اختار موديل من القائمة."
+        KIND_REQUEST -> "الطلب اترفض (مشكلة في التطبيق). جرب تاني."
+        KIND_SERVER -> BUSY_AR
+        KIND_NETWORK -> "مفيش نت. اتأكد من الواي فاي أو البيانات."
+        else -> "الرد ما وصلش. جرب تاني بعد شوية."
+    }
 
     /**
      * The provider's live model list. Empty when the provider does not expose
-     * one - the caller then falls back to a curated name.
+     * one.
      */
     suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
         val key = prefs.apiKey
@@ -330,12 +398,11 @@ class AiClient(private val prefs: Prefs) {
     private fun kindOf(code: Int, message: String): String {
         val m = message.lowercase()
         return when {
+            code >= 500 -> KIND_SERVER
             code == 401 || code == 403 || m.contains("api_key_invalid") ||
                 m.contains("api key not valid") -> KIND_BADKEY
             code == 404 || m.contains("not found") || m.contains("not_found") -> KIND_MODEL
-            code == 429 || m.contains("quota") || m.contains("resource_exhausted") -> KIND_OTHER
             m.contains("contents is not specified") || m.contains("invalid_argument") -> KIND_REQUEST
-            code >= 500 -> KIND_SERVER
             else -> KIND_OTHER
         }
     }

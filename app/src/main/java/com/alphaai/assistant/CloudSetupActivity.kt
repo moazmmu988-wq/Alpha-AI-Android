@@ -130,6 +130,15 @@ class CloudSetupActivity : AppCompatActivity() {
         binding.testProgress.visibility = View.VISIBLE
 
         lifecycleScope.launch {
+            // First run: start from the lightest model the provider lists, so a
+            // heavy default name is not what greets new people.
+            if (prefs.cloudModel.isBlank()) {
+                binding.resultText.visibility = View.VISIBLE
+                binding.resultText.text = "بجهز الموديل…"
+                runCatching { AiClient(prefs).lightModel() }
+                    .getOrNull()
+                    ?.let { prefs.cloudModel = it }
+            }
             var res = withTimeoutOrNull(60_000) {
                 withContext(Dispatchers.IO) {
                     AiClient(prefs).chatDetailed(
@@ -184,17 +193,7 @@ class CloudSetupActivity : AppCompatActivity() {
      * One explanation per failure, in Arabic, never the provider's JSON.
      * He saw a wall of braces on this screen; that must not happen again.
      */
-    private fun failureText(res: AiClient.Result.Failed): String = when (res.kind) {
-        AiClient.KIND_BADKEY -> "المفتاح غلط أو ملغي ❌\nاعمل مفتاح جديد من AI Studio والصقه تاني."
-        AiClient.KIND_MODEL -> "اسم الموديل مش موجود عند المزوّد.\n" +
-            "هنختار موديل تاني من القائمة لوحده - دوس اختبر واحفظ تاني."
-        AiClient.KIND_REQUEST -> "المفتاح وصل للسيرفر، بس الطلب نفسه اترفض (مشكلة في التطبيق).\n" +
-            "جرّب تاني؛ لو اتكررت ابعتلي صورة الرسالة دي."
-        AiClient.KIND_SERVER -> "سيرفر المزوّد واقع دلوقتي.\nاستنى دقيقة وجرب تاني."
-        AiClient.KIND_NETWORK -> "مفيش نت 📶\nالمفتاح متسجل، بس التطبيق مش قادر يوصل للسيرفر. " +
-            "شغّل الواي فاي أو البيانات وجرب تاني."
-        else -> "الطلب ما نجحش (${res.detail}).\nجرّب تاني بعد شوية."
-    }
+    private fun failureText(res: AiClient.Result.Failed): String = AiClient(prefs).failureLine(res)
 
     /** 404 / "model not found": the configured model name does not exist. */
     private fun looksLikeModelError(detail: String): Boolean {

@@ -432,6 +432,14 @@ class Prefs(context: Context) {
         set(value) = sp.edit().putBoolean("bubble_on", value).apply()
 
     /**
+     * How he talks to the assistant: "voice" listens on its own, "text" waits
+     * for the keyboard. One tap switches, no button to press every time.
+     */
+    var inputMode: String
+        get() = sp.getString("input_mode", "voice") ?: "voice"
+        set(value) = sp.edit().putString("input_mode", value).apply()
+
+    /**
      * Send the raw microphone audio to the model instead of a transcript.
      *
      * On by default: the model hears the room, the wake phrase and the request

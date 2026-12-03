@@ -92,6 +92,7 @@ class BubbleService : Service() {
     private var root: FrameLayout? = null
     private var orb: View? = null
     private var ring: View? = null
+    private var ring2: View? = null
     private var closeButton: ImageView? = null
     private var params: WindowManager.LayoutParams? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -173,7 +174,17 @@ class BubbleService : Service() {
 
     // ---------- the bubble ----------
 
-    private fun size(): Int = (64 * resources.displayMetrics.density).toInt()
+    /** The orb itself. */
+    private fun orbSize(): Int = (58 * resources.displayMetrics.density).toInt()
+
+    /**
+     * The overlay window: the orb plus room for the rings to breathe.
+     *
+     * The rings used to sit on the orb's own edge, which read as a stuck
+     * outline instead of a pulse. The window is wider than the orb now, so a
+     * ring can start a few dp away from it and expand outwards.
+     */
+    private fun size(): Int = (92 * resources.displayMetrics.density).toInt()
 
     private fun addBubble() {
         val box = size()
@@ -189,8 +200,24 @@ class BubbleService : Service() {
             background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_avatar_indigo)
             visibility = View.GONE
         }
-        container.addView(ringView, FrameLayout.LayoutParams(box, box))
-        container.addView(orbView, FrameLayout.LayoutParams(box, box))
+        val ring2View = View(this).apply {
+            background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_bubble_ring)
+            alpha = 0f
+        }
+        val ringSize = (86 * resources.displayMetrics.density).toInt()
+        val orbBox = orbSize()
+        container.addView(
+            ringView,
+            FrameLayout.LayoutParams(ringSize, ringSize).apply { gravity = Gravity.CENTER }
+        )
+        container.addView(
+            ring2View,
+            FrameLayout.LayoutParams(ringSize, ringSize).apply { gravity = Gravity.CENTER }
+        )
+        container.addView(
+            orbView,
+            FrameLayout.LayoutParams(orbBox, orbBox).apply { gravity = Gravity.CENTER }
+        )
         val closeSize = (22 * resources.displayMetrics.density).toInt()
         container.addView(
             close,
@@ -201,6 +228,7 @@ class BubbleService : Service() {
         root = container
         orb = orbView
         ring = ringView
+        ring2 = ring2View
         closeButton = close
 
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -445,17 +473,31 @@ class BubbleService : Service() {
                 // Stay out of our own app: the bubble over the chat is noise
                 view.visibility = if (AppForeground.visible) View.GONE else View.VISIBLE
                 val level = if (listening) VoiceSession.level else 0f
-                val ringView = ring ?: return
-                val scale = 1f + level * 0.55f
-                ringView.scaleX = scale
-                ringView.scaleY = scale
-                ringView.alpha = if (listening) 0.35f + level * 0.6f else 0.35f
-                orb?.alpha = if (listening) 0.85f + level * 0.15f else 1f
+                // Two rings, half a cycle apart: a clean ripple that leaves the
+                // orb, expands past it and fades out, instead of a line glued
+                // to the circle.
+                val now = android.os.SystemClock.uptimeMillis()
+                val period = 1500f
+                val phase1 = (now % period.toLong()) / period
+                val phase2 = ((now + (period / 2).toLong()) % period.toLong()) / period
+                paintRing(ring, phase1, listening, level)
+                paintRing(ring2, phase2, listening, level)
+                orb?.alpha = if (listening) 0.9f + level * 0.1f else 1f
                 handler.postDelayed(this, 60)
             }
         }
         pulseTask = task
         handler.post(task)
+    }
+
+    /** One ring at its point in the cycle: grows outwards, fades as it goes. */
+    private fun paintRing(view: View?, phase: Float, listening: Boolean, level: Float) {
+        if (view == null) return
+        val breathe = if (listening) 1f else 0.55f
+        val scale = 0.62f + phase * 0.55f + level * 0.10f
+        view.scaleX = scale
+        view.scaleY = scale
+        view.alpha = ((1f - phase) * 0.75f + 0.10f) * breathe
     }
 
     private fun stopPulse() {

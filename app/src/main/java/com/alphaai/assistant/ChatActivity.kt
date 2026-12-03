@@ -257,6 +257,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         // Message gate: the card, and the only two decisions that exist
+        binding.modeToggle.setOnClickListener { toggleInputMode() }
         binding.sendApproveButton.setOnClickListener { approveSend() }
         binding.sendCancelButton.setOnClickListener { cancelSend() }
         SendGate.onPending = { draft -> runOnUiThread { showSendGate(draft) } }
@@ -328,6 +329,7 @@ class ChatActivity : AppCompatActivity() {
         refreshModelStatus()
         refreshAccessibilityBanner()
         refreshBubble()
+        applyInputMode()
         // Entering the chat never starts recording: the mic only opens on a
         // deliberate press, or when the background service already runs.
         handsFree = prefs.handsFreeEnabled
@@ -372,6 +374,40 @@ class ChatActivity : AppCompatActivity() {
                 AccessibilityController.openSettings(this)
             }
         }
+    }
+
+    /**
+     * Voice mode or text mode, chosen once instead of pressed every turn.
+     *
+     * Voice mode opens the mic by itself and re-arms after every reply; text
+     * mode leaves the mic closed and waits for the keyboard. The label is the
+     * only thing he has to look at to know which one is on.
+     */
+    private fun applyInputMode() {
+        runCatching {
+            val voice = prefs.inputMode == "voice"
+            binding.modeToggle.text = if (voice) "🎙 صوتي" else "⌨️ كتابي"
+            if (voice) {
+                if (!listening && !VoiceManager.isSpeaking()) {
+                    binding.micButton.postDelayed({
+                        if (prefs.inputMode == "voice" && !listening) startListening()
+                    }, 400)
+                }
+            } else {
+                handsFree = false
+                continuousDictation = false
+                if (listening) stopListeningUi()
+            }
+        }
+    }
+
+    private fun toggleInputMode() {
+        prefs.inputMode = if (prefs.inputMode == "voice") "text" else "voice"
+        applyInputMode()
+        toast(
+            if (prefs.inputMode == "voice") "وضع صوتي: بيتسمع لوحده"
+            else "وضع كتابي: مستني الكيبورد"
+        )
     }
 
     /**
@@ -1164,6 +1200,13 @@ class ChatActivity : AppCompatActivity() {
                     if (actions.isNotEmpty()) confirmThenExecute(actions)
                     persistHistory()
                     scrollToBottom()
+                    if (prefs.inputMode == "voice" && !listening) {
+                        binding.micButton.postDelayed({
+                            if (prefs.inputMode == "voice" && !listening && !VoiceManager.isSpeaking()) {
+                                startListening()
+                            }
+                        }, 700)
+                    }
                 }
                 is AiClient.Result.NoKey -> {
                     addAiMessage(

@@ -223,11 +223,43 @@ class AssistantService : Service(), VoiceManager.Listener {
      * A finished utterance, as audio. The model decides whether it opens with
      * the wake phrase and answers it in one call.
      */
+    /**
+     * Answers in the last twenty seconds.
+     *
+     * A loop here is what the user hears as a word repeating forever: the
+     * assistant answers, the microphone hears its own voice, and that becomes
+     * the next question. The echo guard stops the audio side; this stops the
+     * answer side by refusing to speak four times in twenty seconds without
+     * being asked.
+     */
+    private val recentAnswers = ArrayDeque<Long>()
+
+    private fun loopGuardTripped(): Boolean {
+        val now = System.currentTimeMillis()
+        recentAnswers.addLast(now)
+        while (recentAnswers.isNotEmpty() && now - recentAnswers.first() > 20_000L) {
+            recentAnswers.removeFirst()
+        }
+        return recentAnswers.size >= 4
+    }
+
     private fun handleRawUtterance(wav: ByteArray) {
         if (!active || busy) return
+        if (loopGuardTripped()) {
+            AppLog.add("raw", "loop guard: too many answers, pausing")
+            runCatching { RawAudio.stop() }
+            scheduleRelisten(8_000)
+            return
+        }
         setBusy()
+        CrashLogger.breadcrumb(this, "raw: utterance sent")
         scope.launch {
-            when (val outcome = GeminiAudio.answer(wav, prefs)) {
+            val outcome = runCatching { GeminiAudio.answer(wav, prefs) }.getOrElse { e ->
+                AppLog.add("raw", "answer crashed: ${e.javaClass.simpleName}")
+                GeminiAudio.Outcome.Failed("خطأ داخلي")
+            }
+            CrashLogger.clearBreadcrumb(this@AssistantService)
+            when (outcome) {
                 is GeminiAudio.Outcome.Text -> {
                     AppLog.add("raw", "answered ${outcome.text.length} chars")
                     val command = withContext(Dispatchers.IO) {

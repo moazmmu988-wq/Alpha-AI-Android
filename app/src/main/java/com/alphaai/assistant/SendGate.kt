@@ -54,6 +54,11 @@ object SendGate {
         sendTapAllowed = true
     }
 
+    /** Closes the gate again the moment the one allowed tap has happened. */
+    fun closeSendTap() {
+        sendTapAllowed = false
+    }
+
     /** Called once the user decided, so a draft can never be reused. */
     fun clear(): Draft? {
         val item = draft

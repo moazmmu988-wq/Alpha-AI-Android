@@ -112,7 +112,37 @@ object UpdateChecker {
         )
     }
 
+    /**
+     * SHA-256 of the certificate our releases are signed with. An update that
+     * is not signed by this key is refused before the installer sees it, so a
+     * hijacked download or a swapped release asset cannot be installed.
+     */
+    private const val RELEASE_CERT_SHA256 =
+        "FA14E842EA648276F2757F475D1052648EA02B63318F66EAF7E0DDCF4D9B1A7A"
+
+    /** True when [file] is an APK signed with the release key. */
+    private fun isSignedByReleaseKey(context: Context, file: File): Boolean = runCatching {
+        val flags = android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+        val info = context.packageManager.getPackageArchiveInfo(file.absolutePath, flags)
+            ?: return@runCatching false
+        val signers = info.signingInfo?.apkContentsSigners ?: return@runCatching false
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        val hex = digest.digest(signers[0].toByteArray()).joinToString("") { "%02X".format(it) }
+        hex.equals(RELEASE_CERT_SHA256, ignoreCase = true)
+    }.getOrDefault(false)
+
     private fun installApk(context: Context, file: File) {
+        if (!file.exists() || file.length() < 1_000_000L) return
+        if (!isSignedByReleaseKey(context, file)) {
+            // Never install something that is not our own build
+            android.widget.Toast.makeText(
+                context,
+                "التحديث مرفوض: التوقيع مش بتاع Alpha AI. امسح الملف وجرب تاني.",
+                android.widget.Toast.LENGTH_LONG
+            ).show()
+            runCatching { file.delete() }
+            return
+        }
         runCatching {
             val uri = FileProvider.getUriForFile(
                 context, "${context.packageName}.fileprovider", file

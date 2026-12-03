@@ -91,7 +91,13 @@ object AlphaEngine {
             append("قواعد صارمة:\n")
             append("1) اتكلم بالعامية المصرية بس. ممنوع ترد بالإنجليزي لو المستخدم كتب عربي.\n")
             append("2) لو المستخدم كتب إنجليزي رد إنجليزي.\n")
-            append("3) ردودك قصيرة: سطر لثلاث سطور، من غير مقدمات ولا اعتذار.\n")
+            append(
+                when (prefs.replyLength) {
+                    "short" -> "3) ردودك قصيرة جدًا: سطر واحد أو اتنين، من غير مقدمات.\n"
+                    "long" -> "3) اشرح بالتفصيل لما السؤال محتاج، بخطوات ونقط.\n"
+                    else -> "3) ردودك قصيرة: سطر لثلاث سطور، من غير مقدمات ولا اعتذار.\n"
+                }
+            )
             append("4) متقولش إنك مش عارف ترد - جاوب على اللي اتسأل.\n")
             append("أمثلة:\n")
             append("المستخدم: اهلا\nانت: أهلاً بيك! عامل ايه النهاردة؟\n")
@@ -195,11 +201,16 @@ object AlphaEngine {
         // would not stop the native llama.cpp call, and releasing the model
         // while it decodes is a use-after-free. The watchdog in background
         // mode and the user's ability to leave the chat cover hangs.
-        val maxTokens = when {
+        val lengthFactor = when (prefs.replyLength) {
+            "short" -> 0.5f
+            "long" -> 1.5f
+            else -> 1f
+        }
+        val maxTokens = (when {
             quick -> 160
             tiny -> prefs.genMaxTokens.coerceAtMost(256)
             else -> prefs.genMaxTokens
-        }
+        } * lengthFactor).toInt().coerceIn(64, 1024)
         var raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
         // Small models sometimes answer an Arabic question in English, or with
         // a stock refusal. One cheap retry with an explicit instruction fixes

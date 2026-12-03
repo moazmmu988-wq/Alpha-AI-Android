@@ -262,7 +262,12 @@ class ChatActivity : AppCompatActivity() {
             if (ar) (if (prefs.quickMode) "وضع السرعة: شغال ⚡" else "وضع السرعة: مقفول ⚡")
             else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡"),
             if (ar) "اسكت / وقف الكلام 🔇" else "Stop speaking 🔇",
-            if (ar) "امسح المحادثة دي 🗑️" else "Clear this chat 🗑️"
+            if (ar) "امسح المحادثة دي 🗑️" else "Clear this chat 🗑️",
+            if (ar) "طول الرد: " + when (prefs.replyLength) {
+                "short" -> "قصير"
+                "long" -> "مفصل"
+                else -> "عادي"
+            } else "Answer length: ${prefs.replyLength}"
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -291,6 +296,20 @@ class ChatActivity : AppCompatActivity() {
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
                     11 -> showModelSwitcher()
+                    15 -> {
+                        prefs.replyLength = when (prefs.replyLength) {
+                            "short" -> "normal"
+                            "normal" -> "long"
+                            else -> "short"
+                        }
+                        toast(
+                            if (ar) "طول الرد: " + when (prefs.replyLength) {
+                                "short" -> "قصير"
+                                "long" -> "مفصل"
+                                else -> "عادي"
+                            } else "Answer length: ${prefs.replyLength}"
+                        )
+                    }
                     13 -> {
                         VoiceManager.stop()
                         toast(if (ar) "وقفت الكلام" else "Stopped speaking")

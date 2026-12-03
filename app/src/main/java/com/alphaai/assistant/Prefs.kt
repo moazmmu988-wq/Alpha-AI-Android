@@ -304,6 +304,11 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_SELECTED_VOICE, "") ?: ""
         set(value) = sp.edit().putString(KEY_SELECTED_VOICE, value).apply()
 
+    /** Answer length: "short", "normal", "long". */
+    var replyLength: String
+        get() = sp.getString("reply_length", "normal") ?: "normal"
+        set(value) = sp.edit().putString("reply_length", value).apply()
+
     // ---- rolling digest of the conversation ----
 
     fun digest(personaName: String): String =

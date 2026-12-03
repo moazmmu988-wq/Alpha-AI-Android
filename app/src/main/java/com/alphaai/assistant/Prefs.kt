@@ -412,6 +412,16 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("voice_bluetooth", true)
         set(value) = sp.edit().putBoolean("voice_bluetooth", value).apply()
 
+    /** Cloud neural voice (Gemini TTS) before any on-device engine. */
+    var cloudVoiceEnabled: Boolean
+        get() = sp.getBoolean("cloud_voice", true)
+        set(value) = sp.edit().putBoolean("cloud_voice", value).apply()
+
+    /** Prebuilt Gemini voice name (Kore, Puck, Aoede, ...). */
+    var cloudVoiceName: String
+        get() = sp.getString("cloud_voice_name", "Kore") ?: "Kore"
+        set(value) = sp.edit().putString("cloud_voice_name", value).apply()
+
     /** Utterance history as JSON, newest first, capped at 100 rows. */
     var voiceHistoryJson: String
         get() = sp.getString("voice_history", "[]") ?: "[]"

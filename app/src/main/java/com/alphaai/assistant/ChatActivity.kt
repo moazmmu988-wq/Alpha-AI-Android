@@ -210,7 +210,10 @@ class ChatActivity : AppCompatActivity() {
         // the listener - background mode gets it back when the chat closes)
         chatVoiceListener = object : VoiceManager.Listener {
             override fun onSpeechStart() {
-                binding.personaStatus.text = if (isArabicUi()) "بتكلم… 🔊" else "Speaking… 🔊"
+                val engine = VoiceManager.engineLabel()
+                binding.personaStatus.text =
+                    (if (isArabicUi()) "بتكلم… 🔊" else "Speaking… 🔊") +
+                        if (engine.isNotBlank()) " ($engine)" else ""
                 // Hands-free: keep the mic open while it talks, so talking over
                 // it can interrupt (barge-in). Echo guard raises the threshold.
                 if (handsFree && !listening) {

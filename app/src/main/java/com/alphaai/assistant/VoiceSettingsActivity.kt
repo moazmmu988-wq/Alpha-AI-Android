@@ -79,6 +79,9 @@ class VoiceSettingsActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(bar: SeekBar?) {}
         })
 
+        binding.cloudSwitch.isChecked = prefs.cloudVoiceEnabled
+        binding.cloudSwitch.setOnCheckedChangeListener { _, on -> prefs.cloudVoiceEnabled = on }
+
         binding.neuralSwitch.isChecked = prefs.neuralVoiceEnabled
         binding.neuralSwitch.setOnCheckedChangeListener { _, on -> prefs.neuralVoiceEnabled = on }
 
@@ -102,16 +105,7 @@ class VoiceSettingsActivity : AppCompatActivity() {
 
         binding.pickVoiceButton.setOnClickListener { pickVoice() }
 
-        binding.testVoiceButton.setOnClickListener {
-            VoiceSession.focusForSpeech(this)
-            VoiceManager.speak(
-                this,
-                "أهلاً يا معاذ، ده صوتي بعد التعديل. السرعة والدرجة بيتحفظوا على طول.",
-                Persona.KITTY,
-                prefs.voiceSpeed,
-                prefs.voicePitch
-            )
-        }
+        binding.testVoiceButton.setOnClickListener { testSpeak() }
 
         binding.historyButton.setOnClickListener {
             startActivity(Intent(this, VoiceHistoryActivity::class.java))
@@ -134,39 +128,55 @@ class VoiceSettingsActivity : AppCompatActivity() {
         label.text = name + ": " + String.format(java.util.Locale.US, "%.1f", factor) + "x"
     }
 
-    /** The installed voices, so he can hear the difference and pick one. */
+    /** Every voice the app can speak with: cloud first, then the phone's own. */
     private fun pickVoice() {
-        val voices = VoiceManager.androidVoiceNames(this)
-        if (voices.isEmpty()) {
+        val entries = ArrayList<String>()
+        val actions = ArrayList<() -> Unit>()
+        if (prefs.cloudVoiceEnabled) {
+            GeminiTts.VOICES.forEach { pair ->
+                entries.add("Gemini · " + pair.second)
+                actions.add {
+                    prefs.cloudVoiceName = pair.first
+                    prefs.cloudVoiceEnabled = true
+                    testSpeak()
+                }
+            }
+        }
+        VoiceManager.androidVoiceNames(this).forEach { pair ->
+            entries.add("الموبايل · " + pair.second)
+            actions.add {
+                prefs.selectedVoiceName = pair.first
+                VoiceManager.manualVoiceName = pair.first
+                prefs.cloudVoiceEnabled = false
+                binding.cloudSwitch.isChecked = false
+                testSpeak()
+            }
+        }
+        if (entries.isEmpty()) {
             android.widget.Toast.makeText(
                 this,
-                "محرك الصوت لسه بيحمّل، استنى ثانية وجرب تاني",
-                android.widget.Toast.LENGTH_SHORT
+                "مفيش أصوات متاحة لسه. شغّل الصوت من السحابة أو استنى محرك الجهاز يحمّل.",
+                android.widget.Toast.LENGTH_LONG
             ).show()
             return
         }
-        val labels = ArrayList<String>()
-        labels.add("تلقائي (أفضل صوت متاح)")
-        voices.forEach { labels.add(it.second) }
         AlertDialog.Builder(this)
-            .setTitle("اختار صوت المحرك")
-            .setItems(labels.toTypedArray()) { _, which ->
-                if (which == 0) {
-                    prefs.selectedVoiceName = ""
-                    VoiceManager.manualVoiceName = null
-                } else {
-                    val name = voices[which - 1].first
-                    prefs.selectedVoiceName = name
-                    VoiceManager.manualVoiceName = name
-                }
-                VoiceManager.stop()
-                VoiceManager.speak(
-                    this, "الصوت ده اسمه " + labels[which], Persona.KITTY,
-                    prefs.voiceSpeed, prefs.voicePitch
-                )
-            }
+            .setTitle("اختار الصوت")
+            .setItems(entries.toTypedArray()) { _, which -> actions[which]() }
             .setNegativeButton("تمام", null)
             .show()
+    }
+
+    private fun testSpeak() {
+        VoiceSession.focusForSpeech(this)
+        VoiceManager.stop()
+        VoiceManager.speak(
+            this,
+            "أهلاً يا معاذ، ده صوتي بعد التعديل. السرعة والدرجة بيتحفظوا على طول.",
+            Persona.KITTY,
+            prefs.voiceSpeed,
+            prefs.voicePitch
+        )
     }
 
     override fun onPause() {

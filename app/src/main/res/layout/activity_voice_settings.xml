@@ -101,6 +101,16 @@
             android:layout_height="wrap_content" />
 
         <Switch
+            android:id="@+id/cloudSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:text="الصوت العصبي من السحابة (Gemini) - الأولوية الأولى"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
+        <Switch
             android:id="@+id/neuralSwitch"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"

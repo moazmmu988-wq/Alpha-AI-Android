@@ -55,6 +55,18 @@ object VoiceManager {
     @Volatile
     var listener: Listener? = null
 
+    /** Which engine produced the last audio: cloud, neural or android. */
+    @Volatile
+    var lastEngine: String = ""
+
+    /** Shown next to "speaking", so a fallback is visible, not guessed. */
+    fun engineLabel(): String = when (lastEngine) {
+        "cloud" -> "Gemini"
+        "neural" -> "HD"
+        "android" -> "Android"
+        else -> ""
+    }
+
     /** Last voice problem, for the self-test screen ("no_arabic_voice"). */
     @Volatile
     var lastError: String? = null
@@ -141,7 +153,15 @@ object VoiceManager {
         val tunedRate = rate * prefs.personaRateFactor(persona.name)
         manualVoiceName = prefs.selectedVoiceName.ifBlank { null }
 
-        if (arabic && prefs.neuralVoiceEnabled &&
+        // Priority: cloud neural voice, then the on-device neural model, then
+        // the platform engine as a stopgap so the app is never silent.
+        val cloudFirst = prefs.cloudVoiceEnabled &&
+            prefs.cloudProvider == CloudProviders.GEMINI &&
+            prefs.apiKey.isNotBlank()
+
+        if (cloudFirst) {
+            speakCloud(context, cleaned, prefs, tunedRate)
+        } else if (arabic && prefs.neuralVoiceEnabled &&
             modelManager.isDownloaded(ModelCatalog.VOICE_ID) && !neuralFailed
         ) {
             // sherpa-onnx handles long text fine in one pass.
@@ -263,10 +283,106 @@ object VoiceManager {
         }
     }
 
+    // ---------- Cloud neural voice (Gemini TTS) ----------
+
+    private fun speakCloud(context: Context, text: String, prefs: Prefs, speed: Float) {
+        speaking = true
+        lastEngine = "cloud"
+        notifyStart()
+        scope.launch {
+            var played = false
+            try {
+                val voice = prefs.cloudVoiceName.ifBlank { "Kore" }
+                val discovered = runCatching {
+                    AiClient(prefs).discoveredModels()
+                }.getOrDefault(emptyList())
+                val chunks = splitForSpeech(text).ifEmpty { listOf(text) }
+                for (chunk in chunks) {
+                    if (!speaking) break
+                    val clip = GeminiTts.synthesize(context, chunk, voice, discovered) ?: break
+                    played = true
+                    playPcm16AndWait(clip.pcm, clip.sampleRate, speed)
+                }
+            } catch (e: Throwable) {
+                AppLog.add("voice", "cloud tts failed: " + (GeminiTts.lastError ?: "exception"))
+            }
+            if (!played) {
+                // No audio came back: say it in the log and drop a tier.
+                AppLog.add("voice", "cloud tts unavailable: " + (GeminiTts.lastError ?: "unknown"))
+                speaking = false
+                fallbackToDevice(
+                    context, text, prefs,
+                    text.any { it in '؀'..'ۿ' }, speed, 1.0f
+                )
+                return@launch
+            }
+            speaking = false
+            notifyDone()
+        }
+    }
+
+    private fun fallbackToDevice(
+        context: Context,
+        text: String,
+        prefs: Prefs,
+        arabic: Boolean,
+        rate: Float,
+        pitch: Float
+    ) {
+        val modelManager = ModelManager(context, prefs)
+        if (arabic && prefs.neuralVoiceEnabled &&
+            modelManager.isDownloaded(ModelCatalog.VOICE_ID) && !neuralFailed
+        ) {
+            speakNeural(context, text, rate.coerceIn(0.6f, 1.6f))
+        } else {
+            mainHandler.post { speakChunkedAndroid(context, text, arabic, rate, pitch) }
+        }
+    }
+
+    /** Plays 16-bit PCM from the cloud engine and returns when it is done. */
+    private suspend fun playPcm16AndWait(pcm: ByteArray, sampleRate: Int, speed: Float) {
+        if (pcm.isEmpty()) return
+        val minBuffer = AudioTrack.getMinBufferSize(
+            sampleRate, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+        val track = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(sampleRate)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .build()
+            )
+            .setBufferSizeInBytes(maxOf(minBuffer, pcm.size))
+            .setTransferMode(AudioTrack.MODE_STATIC)
+            .build()
+        audioTrack = track
+        track.write(pcm, 0, pcm.size)
+        val safeSpeed = speed.coerceIn(0.5f, 2f)
+        if (safeSpeed != 1f) {
+            runCatching {
+                track.playbackParams = android.media.PlaybackParams().setSpeed(safeSpeed)
+            }
+        }
+        track.play()
+        val ms = (pcm.size / 2) * 1000L / sampleRate.coerceAtLeast(8000)
+        delay((ms / safeSpeed).toLong() + 120)
+        runCatching { track.stop() }
+        runCatching { track.release() }
+        if (audioTrack === track) audioTrack = null
+    }
+
     // ---------- Neural HD voice (sherpa-onnx) ----------
 
     private fun speakNeural(context: Context, text: String, speed: Float) {
         speaking = true
+        lastEngine = "neural"
         notifyStart()
         scope.launch {
             try {
@@ -418,6 +534,7 @@ object VoiceManager {
     // ---------- Android TTS (best installed voice) ----------
 
     private fun speakAndroid(context: Context, text: String, arabic: Boolean, rate: Float, pitch: Float) {
+        lastEngine = "android"
         init(context)
         val engine = tts
         if (engine == null || !ttsReady) {

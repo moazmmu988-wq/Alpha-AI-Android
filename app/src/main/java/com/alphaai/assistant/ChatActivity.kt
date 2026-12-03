@@ -111,6 +111,7 @@ class ChatActivity : AppCompatActivity() {
                 persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
             )
         }
+        adapter.onRegenerate = { regenerate() }
         adapter.onEditResend = { msg ->
             binding.messageInput.setText(msg.text)
             binding.messageInput.setSelection(msg.text.length)
@@ -243,7 +244,9 @@ class ChatActivity : AppCompatActivity() {
             if (prefs.voiceLanguage == "ar-EG") "Voice input: عربي (tap for English)" else "Voice input: English (اضغط للعربي)",
             if (ar) (if (prefs.autoScroll) "التمرير التلقائي: شغال" else "التمرير التلقائي: مقفول")
             else (if (prefs.autoScroll) "Auto-scroll: on" else "Auto-scroll: off"),
-            if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%"
+            if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%",
+            if (ar) "قوالب سريعة ✍️" else "Quick templates ✍️",
+            if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️"
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -269,6 +272,8 @@ class ChatActivity : AppCompatActivity() {
                         )
                     }
                     7 -> prefs.autoScroll = !prefs.autoScroll
+                    9 -> showQuickTemplates()
+                    10 -> showVoiceCommandsHelp()
                     8 -> {
                         // Cycle 100% → 115% → 130% → 85% → 100%
                         val next = when {
@@ -863,10 +868,18 @@ class ChatActivity : AppCompatActivity() {
         )
     }
 
-    private fun scrollToBottom() {
-        if (prefs.autoScroll && adapter.itemCount > 0) {
-            binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
-        }
+    private fun scrollToBottom(force: Boolean = false) {
+        if (!prefs.autoScroll || adapter.itemCount == 0) return
+        // Scroll lock: if he scrolled up to read something, don't yank him back
+        if (!force && !isNearBottom()) return
+        binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+    }
+
+    /** True when the newest message is visible (or almost). */
+    private fun isNearBottom(): Boolean {
+        val lm = binding.chatRecycler.layoutManager as? LinearLayoutManager ?: return true
+        val last = lm.findLastVisibleItemPosition()
+        return last >= adapter.itemCount - 2
     }
 
     /** Search inside the current conversation and jump to the first hit. */
@@ -897,6 +910,50 @@ class ChatActivity : AppCompatActivity() {
     }
 
     /** All starred messages across characters. */
+    /** Ready-made prompts - fills the input so he can tweak before sending. */
+    private fun showQuickTemplates() {
+        val ar = isArabicUi()
+        val templates = arrayOf(
+            if (ar) "لخصلي الكلام ده في 5 نقط:" else "Summarize this in 5 bullets:",
+            if (ar) "ترجم الكلام ده للعربي:" else "Translate this to Arabic:",
+            if (ar) "اشرحلي الموضوع ده ببساطة كأني مبتدئ:" else "Explain this simply, like I'm new to it:",
+            if (ar) "اكتبلي ايميل رسمي قصير بخصوص:" else "Write a short formal email about:",
+            if (ar) "راجع الكود ده وقولي فيه إيه غلط:" else "Review this code and tell me what's wrong:",
+            if (ar) "اعملي خطة عملية من 5 خطوات لـ:" else "Give me a 5-step action plan for:",
+            if (ar) "قارن بين الاتنين دول وقولي الأفضل ليه:" else "Compare these two and tell me which is better and why:",
+            if (ar) "اكتبلي كابشن سوشيال ميديا جذاب عن:" else "Write a catchy social caption about:"
+        )
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (ar) "قوالب سريعة" else "Quick templates")
+            .setItems(templates) { _, which ->
+                binding.messageInput.setText(templates[which] + " ")
+                binding.messageInput.setSelection(binding.messageInput.text?.length ?: 0)
+                binding.messageInput.requestFocus()
+            }
+            .show()
+    }
+
+    /** Everything he can say offline, in one place. */
+    private fun showVoiceCommandsHelp() {
+        val lines = arrayOf(
+            "📞 اتصال: \"اتصل بأحمد\" / \"كلم ماما\" / \"اقفل\"",
+            "💬 واتساب: \"ابعت واتساب لأحمد\" / \"قول لأحمد إن…\"",
+            "🎵 ميديا: \"شغل\" / \"وقف\" / \"التالي\" / \"اللي قبله\"",
+            "🔊 الصوت: \"علي الصوت\" / \"وطي الصوت\" / \"اكتم\" / \"شغل الصوت\"",
+            "💡 الشاشة: \"نور أكتر\" / \"نور أقل\" / \"الإعدادات\" / \"الواي فاي\"",
+            "📶 اتصال: \"البلوتوث\" / \"الطيران\" / \"الهوت سبوت\"",
+            "⏰ منبه: \"نبهني بعد 10 دقايق\" / \"الغي المنبه\"",
+            "🧠 الذاكرة: \"افتكر إن…\" / \"إيه اللي فاكره عني\" / \"انسى…\"",
+            "📱 نظام: \"افتح كذا\" / \"التطبيقات\" / \"اقفل التطبيق\"",
+            "⚡ سريع: \"البطارية كام\" / \"النت شغال؟\" / \"المساحة\""
+        )
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (isArabicUi()) "الأوامر الصوتية" else "Voice commands")
+            .setMessage(lines.joinToString("\n\n"))
+            .setPositiveButton("تمام") { _, _ -> }
+            .show()
+    }
+
     private fun showFavorites() {
         val favs = prefs.favorites()
         if (favs.isEmpty()) {

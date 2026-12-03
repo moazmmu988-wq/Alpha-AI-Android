@@ -153,6 +153,9 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     /** Long-press on an AI bubble: speak this message aloud. */
     var onSpeak: ((ChatMessage) -> Unit)? = null
 
+    /** Long-press on the newest AI bubble: ask the model again. */
+    var onRegenerate: (() -> Unit)? = null
+
     fun add(message: ChatMessage) {
         finishReveal()
         messages.add(message)
@@ -274,14 +277,17 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 val hasCode = message.text.contains("```")
                 val items = mutableListOf("Copy", "⭐ Star", "🔊 Speak")
                 if (hasCode) items.add("Copy code")
+                // Only the last answer can be regenerated
+                if (onRegenerate != null && position == itemCount - 1) items.add("🔁 Regenerate")
                 android.app.AlertDialog.Builder(view.context)
                     .setItems(items.toTypedArray()) { _, which ->
                         when (items[which]) {
                             "Copy" -> copy()
                             "⭐ Star" -> star.invoke(message)
                             "🔊 Speak" -> onSpeak?.invoke(message)
+                            "🔁 Regenerate" -> onRegenerate?.invoke()
                             "Copy code" -> {
-                                val code = Regex("```(?:\w+)?\n?([\s\S]*?)```")
+                                val code = Regex("""```(?:\w+)?\n?([\s\S]*?)```""")
                                     .find(message.text)?.groupValues?.get(1)?.trim()
                                     ?: message.text
                                 val cm = view.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)

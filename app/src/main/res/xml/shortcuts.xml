@@ -5,7 +5,7 @@
         android:enabled="true"
         android:icon="@drawable/ic_chat"
         android:shortcutShortLabel="@string/app_name"
-        android:shortcutLongLabel="New Alpha AI chat">
+        android:shortcutLongLabel="@string/shortcut_new_chat">
         <intent
             android:action="android.intent.action.VIEW"
             android:targetPackage="com.alphaai.assistant"

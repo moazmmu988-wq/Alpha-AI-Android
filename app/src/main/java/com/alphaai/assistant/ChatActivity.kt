@@ -222,15 +222,15 @@ class ChatActivity : AppCompatActivity() {
                         if (engine.isNotBlank()) " ($engine)" else ""
                 // Hands-free: keep the mic open while it talks, so talking over
                 // it can interrupt (barge-in). Echo guard raises the threshold.
-                if (handsFree && !listening) {
-                    binding.micButton.postDelayed({ if (handsFree && !listening) startListening() }, 400)
+                if (handsFree && !VoiceService.running && !listening) {
+                    binding.micButton.postDelayed({ if (handsFree && !VoiceService.running && !listening) startListening() }, 400)
                 }
             }
 
             override fun onSpeechDone() {
                 refreshModelStatus()
-                if (handsFree) {
-                    binding.micButton.postDelayed({ if (handsFree && !listening) startListening() }, 350)
+                if (handsFree && !VoiceService.running) {
+                    binding.micButton.postDelayed({ if (handsFree && !VoiceService.running && !listening) startListening() }, 350)
                 }
             }
         }
@@ -247,6 +247,13 @@ class ChatActivity : AppCompatActivity() {
             addAiMessage(greeting(), speak = false)
         }
         buildSuggestions()
+
+        if (intent?.getBooleanExtra("hands_free", false) == true) {
+            handsFree = true
+            prefs.handsFreeEnabled = true
+            VoiceService.start(this)
+            toast(if (isArabicUi()) "تحت أمرك 👋" else "Listening 👋")
+        }
 
         // Came from the voice history "send it again" button
         intent?.getStringExtra("utterance")?.let { said ->
@@ -265,8 +272,25 @@ class ChatActivity : AppCompatActivity() {
         refreshModelStatus()
         refreshAccessibilityBanner()
         handsFree = prefs.handsFreeEnabled
-        if (prefs.wakeWordEnabled && !handsFree && !listening) {
+        if (handsFree) VoiceService.start(this)
+        if (prefs.wakeWordEnabled && !handsFree && !listening && !VoiceService.running) {
             startListening(wake = true)
+        }
+        // Whatever the background service hears lands here while the chat is open
+        VoiceBus.onUtterance = { text -> runOnUiThread { onServiceUtterance(text) } }
+        VoiceBus.onPartial = { text ->
+            runOnUiThread {
+                if (prefs.showPartials && text.isNotBlank()) {
+                    binding.messageInput.setText(text)
+                    binding.messageInput.setSelection(text.length)
+                }
+            }
+        }
+        VoiceBus.onLevel = { level -> runOnUiThread { updatePulse(level) } }
+        VoiceBus.onError = { line -> runOnUiThread { toast(line) } }
+        VoiceBus.pendingUtterance?.let { pending ->
+            VoiceBus.pendingUtterance = null
+            onServiceUtterance(pending)
         }
     }
 
@@ -772,17 +796,30 @@ class ChatActivity : AppCompatActivity() {
         handsFree = !handsFree
         prefs.handsFreeEnabled = handsFree
         VoiceSession.tick(this, 22)
+        // The mic belongs to the foreground service in this mode: that is the
+        // only way Android keeps it alive with the screen off.
+        runCatching { speechRecognizer?.stopListening() }
+        stopListeningUi()
         if (handsFree) {
+            VoiceService.start(this)
             toast(
-                if (isArabicUi()) "الاستماع المتواصل شغال. اتكلم عادي، ولو قاطعته بيقف. اقفله بالضغط المطول تاني."
-                else "Hands-free on. Talk normally; talking over it stops it. Long-press again to stop."
+                if (isArabicUi()) "الاستماع المتواصل شغال، وحتى لو الشاشة قفلت. اقفله من الإشعار أو بالضغط المطول تاني."
+                else "Hands-free is on, even with the screen off. Stop it from the notification or by long-pressing the mic."
             )
-            if (!listening) startListening()
         } else {
+            VoiceService.stop(this)
             toast(if (isArabicUi()) "الاستماع المتواصل اتقفل." else "Hands-free off.")
-            runCatching { speechRecognizer?.stopListening() }
-            stopListeningUi()
         }
+    }
+
+    /** An utterance the background service heard. */
+    private fun onServiceUtterance(text: String) {
+        if (text.isBlank()) {
+            binding.messageInput.setText("")
+            return
+        }
+        updatePulse(0f)
+        handleUserText(text, isRetry = false, fromVoice = true)
     }
 
     private fun enterHandsFree(fromWake: Boolean) {
@@ -1356,6 +1393,14 @@ class ChatActivity : AppCompatActivity() {
 
     private fun toast(message: String) {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+    }
+
+    override fun onPause() {
+        VoiceBus.onUtterance = null
+        VoiceBus.onPartial = null
+        VoiceBus.onLevel = null
+        VoiceBus.onError = null
+        super.onPause()
     }
 
     override fun onNewIntent(intent: Intent?) {

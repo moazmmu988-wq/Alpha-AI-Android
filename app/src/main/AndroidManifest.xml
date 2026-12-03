@@ -97,6 +97,12 @@
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
+        <!-- Continuous listening that survives the screen going off -->
+        <service
+            android:name=".VoiceService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <!-- Quick Settings toggle for background listening -->
         <service
             android:name=".AlphaTileService"

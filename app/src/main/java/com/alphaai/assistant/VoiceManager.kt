@@ -424,10 +424,18 @@ object VoiceManager {
     private fun neuralEngine(context: Context): OfflineTts {
         neural?.let { return it }
         val dir = ModelManager(context, Prefs(context)).voiceDir()
+        // A native load on a missing or half-downloaded model kills the process
+        // instead of throwing, so the size is checked before it is handed over.
+        val model = File(dir, "ar_JO-kareem-medium.onnx")
+        val tokens = File(dir, "tokens.txt")
+        if (!model.isFile || model.length() < 1_000_000L || !tokens.isFile) {
+            AppLog.add("voice", "neural model missing or truncated, falling back")
+            throw IllegalStateException("neural model missing or truncated")
+        }
         val config = OfflineTtsConfig(
             model = OfflineTtsModelConfig(
                 vits = OfflineTtsVitsModelConfig(
-                    model = File(dir, "ar_JO-kareem-medium.onnx").absolutePath,
+                    model = model.absolutePath,
                     tokens = File(dir, "tokens.txt").absolutePath,
                     dataDir = File(dir, "espeak-ng-data").absolutePath
                 ),

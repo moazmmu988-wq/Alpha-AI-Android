@@ -71,6 +71,7 @@ object CrashLogger {
 
         override fun uncaughtException(thread: Thread, error: Throwable) {
             runCatching { saveCrash(context, thread, error) }
+            runCatching { SafeMode.noteCrash(context) }
             val onUi = runCatching { thread === Looper.getMainLooper()?.thread }
                 .getOrDefault(false)
             if (onUi && allowRecovery()) {

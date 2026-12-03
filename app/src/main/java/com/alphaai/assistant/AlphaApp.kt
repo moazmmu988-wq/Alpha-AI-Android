@@ -17,6 +17,7 @@ class AlphaApp : Application() {
         super.onCreate()
         // 1. Crash capture + log buffer, before any other work.
         runCatching { CrashLogger.init(this) }
+        runCatching { SafeMode.onStart(this) }
         AppLog.add("app", "onCreate")
 
         // 2. Debug builds only: flag any disk, network or slow call made on the

@@ -38,6 +38,7 @@ class MainActivity : AppCompatActivity() {
             setContentView(binding.root)
             prefs = Prefs(this)
             setUp()
+            runCatching { SafeMode.promptIfActive(this) }
         } catch (t: Throwable) {
             // Building the first screen must never close the app: show a plain
             // screen with the share button, and keep the trace.

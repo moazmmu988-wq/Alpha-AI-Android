@@ -133,6 +133,20 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
         prefs.setModelDownloaded(targetId, true)
     }
 
+    /** Public health check: true when the model file passes the GGUF check. */
+    fun isModelHealthy(targetId: String): Boolean =
+        ModelCatalog.modelById(targetId) == null || verifyGguf(targetId)
+
+    /**
+     * Marks a corrupt model as not-downloaded so the engine never loads it,
+     * and clears it from the active slot if it was active. The file stays on
+     * disk until the user deletes it (Delete + Download = repair path).
+     */
+    fun setModelBroken(targetId: String) {
+        prefs.setModelDownloaded(targetId, false)
+        if (prefs.activeModelId == targetId) prefs.activeModelId = null
+    }
+
     /** Checks the GGUF magic bytes at the start of the model file. */
     private fun verifyGguf(targetId: String): Boolean = runCatching {
         val file = modelFile(targetId)

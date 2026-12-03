@@ -48,6 +48,11 @@ class OnboardingActivity : AppCompatActivity() {
             binding.onboardingDownloadButton.text = "بيتحمل في الخلفية ✅"
             binding.onboardingDownloadButton.isEnabled = false
         }
+        binding.onboardingVoiceButton.setOnClickListener {
+            DownloadService.start(this, ModelCatalog.VOICE_ID)
+            binding.onboardingVoiceButton.text = "الصوت بيتحمل في الخلفية ✅"
+            binding.onboardingVoiceButton.isEnabled = false
+        }
 
         binding.onboardingPermissionsButton.setOnClickListener {
             permissionsLauncher.launch(allRuntimePermissions().toTypedArray())

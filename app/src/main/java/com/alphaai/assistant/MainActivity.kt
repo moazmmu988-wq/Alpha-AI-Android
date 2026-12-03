@@ -95,7 +95,7 @@ class MainActivity : AppCompatActivity() {
         val current = runCatching {
             packageManager.getPackageInfo(packageName, 0).versionName ?: "0"
         }.getOrDefault("0")
-        androidx.lifecycle.lifecycleScope.launch {
+        lifecycleScope.launch {
             val update = UpdateChecker.check(current) ?: return@launch
             androidx.appcompat.app.AlertDialog.Builder(this@MainActivity)
                 .setTitle("تحديث جديد: Alpha AI ${update.version} 🎉")

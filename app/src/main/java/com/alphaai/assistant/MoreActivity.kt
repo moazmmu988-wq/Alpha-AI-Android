@@ -666,7 +666,7 @@ class MoreActivity : AppCompatActivity() {
     private fun checkForUpdate(manual: Boolean) {
         val current = appVersion()
         Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show()
-        androidx.lifecycle.lifecycleScope.launch {
+        lifecycleScope.launch {
             val update = UpdateChecker.check(current)
             if (update == null) {
                 if (manual) {

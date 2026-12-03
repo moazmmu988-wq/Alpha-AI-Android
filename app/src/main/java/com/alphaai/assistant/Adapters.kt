@@ -126,6 +126,16 @@ data class ChatMessage(
 class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val messages = mutableListOf<ChatMessage>()
+    private val handler = android.os.Handler(android.os.Looper.getMainLooper())
+
+    // Progressive reveal ("typewriter") state: the full reply is stored at
+    // once (history/snapshot stay complete), only the DISPLAY catches up.
+    private var revealIndex = -1
+    private var revealCount = 0
+    private var revealRunnable: Runnable? = null
+
+    // Slide-in animation: only for newly appended items, never on rebinds
+    private var lastAnimatedPosition = -1
 
     /** Chat text scale from Settings (0.85-1.30). */
     var fontScale: Float = 1.0f
@@ -138,9 +148,57 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     var onEditResend: ((ChatMessage) -> Unit)? = null
 
     fun add(message: ChatMessage) {
+        finishReveal()
         messages.add(message)
         notifyItemInserted(messages.size - 1)
     }
+
+    /**
+     * Adds an AI reply that types itself out on screen. The full text is
+     * stored immediately - this only affects what is displayed, so chat
+     * history and TTS always see the complete reply.
+     */
+    fun addRevealed(message: ChatMessage) {
+        finishReveal()
+        messages.add(message)
+        revealIndex = messages.size - 1
+        revealCount = 0
+        notifyItemInserted(revealIndex)
+        // ~55 chars/sec: fast enough to feel instant, visible enough to feel alive
+        val runnable = object : Runnable {
+            override fun run() {
+                if (revealIndex < 0 || revealIndex >= messages.size) return
+                val full = messages[revealIndex].text
+                revealCount += 3
+                if (revealCount >= full.length) {
+                    finishReveal()
+                    return
+                }
+                notifyItemChanged(revealIndex)
+                onRevealTick?.invoke()
+                handler.postDelayed(this, 55)
+            }
+        }
+        revealRunnable = runnable
+        handler.postDelayed(runnable, 55)
+    }
+
+    /** Called on each reveal tick so the chat can keep the list scrolled down. */
+    var onRevealTick: (() -> Unit)? = null
+
+    /** Completes any in-progress reveal instantly. */
+    fun finishReveal() {
+        revealRunnable?.let { handler.removeCallbacks(it) }
+        revealRunnable = null
+        if (revealIndex >= 0) {
+            val idx = revealIndex
+            revealIndex = -1
+            revealCount = 0
+            if (idx < messages.size) notifyItemChanged(idx)
+        }
+    }
+
+    val isRevealing: Boolean get() = revealIndex >= 0
 
     fun removeLastIfTyping() {
         if (messages.isNotEmpty() && messages.last().isTyping) {
@@ -150,6 +208,7 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     }
 
     fun restore(items: List<ChatMessage>) {
+        finishReveal()
         messages.clear()
         messages.addAll(items)
         notifyDataSetChanged()
@@ -208,8 +267,20 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             true
         }
         val textView = holder.itemView.findViewById<TextView>(R.id.messageText)
-        textView.text = if (message.isTyping) "…" else message.text
+        textView.text = when {
+            message.isTyping -> "…"
+            position == revealIndex -> message.text.take(revealCount) + "▌"
+            else -> message.text
+        }
         textView.textSize = 15f * fontScale
+        // Slide-in for newly appended messages only
+        if (position > lastAnimatedPosition && !message.isTyping) {
+            lastAnimatedPosition = position
+            holder.itemView.alpha = 0f
+            holder.itemView.translationY = 28f
+            holder.itemView.animate().alpha(1f).translationY(0f)
+                .setDuration(220).start()
+        }
         val timeView = holder.itemView.findViewById<TextView>(R.id.messageTime)
         if (message.isTyping) {
             timeView.text = ""

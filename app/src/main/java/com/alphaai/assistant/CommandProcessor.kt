@@ -385,7 +385,7 @@ class CommandProcessor(private val context: Context) {
         val uri = Uri.parse("geo:0,0?q=" + Uri.encode(query))
         return launchIntent(
             Intent(Intent.ACTION_VIEW, uri),
-            ar, if (ar) "فتحت الخريطة على $query 🗺️" else "Opening the map for $query 🗺️"
+            ar, "فتحت الخريطة على $query 🗺️", "Opening the map for $query 🗺️"
         )
     }
 

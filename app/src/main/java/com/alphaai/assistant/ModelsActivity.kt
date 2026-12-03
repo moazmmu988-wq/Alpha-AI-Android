@@ -68,11 +68,20 @@ class ModelsActivity : AppCompatActivity() {
 
     private fun refreshStorage() {
         val active = modelManager.activeModel()?.displayName ?: "none"
+        val free = modelManager.freeBytes()
+        // Storage forecast: what downloading the recommended model leaves free
+        val rec = ModelCatalog.modelById(recommendedId)
+        val forecast = if (rec != null && !modelManager.isDownloaded(rec.id) && free > 0) {
+            val after = free - rec.totalBytes
+            if (after > 0) " After ${rec.displayName}: " +
+                "${ModelCatalog.formatSize(after)} free."
+            else " Not enough space for ${rec.displayName}!"
+        } else ""
         binding.storageText.text =
             "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())} · " +
-                "Free: ${ModelCatalog.formatSize(modelManager.freeBytes())}. " +
+                "Free: ${ModelCatalog.formatSize(free)}.$forecast " +
                 "This phone has ${ModelCatalog.formatSize(deviceRamBytes())} RAM - " +
-                "recommended: ${ModelCatalog.modelById(recommendedId)?.displayName}. " +
+                "recommended: ${rec?.displayName}. " +
                 "Active model: $active. " +
                 "One model works with all characters."
     }
@@ -150,10 +159,19 @@ class ModelsActivity : AppCompatActivity() {
                 holder.activeButton.visibility = if (downloaded) View.VISIBLE else View.GONE
                 holder.activeButton.text = if (isActive) "Active ✓" else "Set active"
                 holder.activeButton.isEnabled = !isActive
+                // Health check: a corrupt/partial file gets flagged and the
+                // row offers repair (delete + clean re-download) instead of
+                // letting the engine crash on it later.
+                val healthy = !downloaded || modelManager.isModelHealthy(model.id)
+                if (downloaded && !healthy) {
+                    modelManager.setModelBroken(model.id)
+                }
                 holder.description.text = when {
                     running -> "Downloading… keeps going even if you leave this screen."
-                    downloaded && isActive -> "Downloaded ✓ and ACTIVE - this model answers every character."
-                    downloaded -> "Downloaded ✓ ${model.quant} · tap \"Set active\" to use it with all characters."
+                    downloaded && !healthy ->
+                        "⚠️ File looks corrupt - tap Delete then Download again to repair it."
+                    downloaded && isActive -> "Downloaded ✓ verified ✓ and ACTIVE - this model answers every character."
+                    downloaded -> "Downloaded ✓ verified ✓ ${model.quant} · tap \"Set active\" to use it with all characters."
                     else -> "${model.quant} · recommended for ${model.ramLabel} · one model works with all characters"
                 }
                 holder.activeButton.setOnClickListener {

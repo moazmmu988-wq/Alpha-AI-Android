@@ -100,6 +100,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         adapter.fontScale = prefs.chatFontScale
+        adapter.onRevealTick = { scrollToBottom() }
         adapter.onEditResend = { msg ->
             binding.messageInput.setText(msg.text)
             binding.messageInput.setSelection(msg.text.length)
@@ -367,10 +368,10 @@ class ChatActivity : AppCompatActivity() {
         val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
         val tod = if (hour in 5..11) "صباح الخير! " else if (hour in 17..23) "مساء الخير! " else ""
         return tod + when (persona) {
-        Persona.STACY -> "أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية - علوم ورياضيات وكل حاجة - وبكل لغات مصر 📚 Hi! I'm Stacy, your teacher for every school subject."
-        Persona.ALPHA -> "أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻 Alpha here, your programming expert."
-        Persona.NEXUS -> "أنا نيكسوس، خبير التكنولوجيا والأجهزة - موبايلات، كمبيوتر، تطبيقات، ونصايح شراء 📱 Nexus online, your tech and gadgets expert."
-        Persona.KITTY -> "مياو! أنا كيتي، للكلام العادي والهزار - بس معلوماتي مظبوطة 🐾 Meow! I'm Kitty, here for fun chats and correct facts."
+        Persona.STACY -> "أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية - علوم ورياضيات وكل حاجة - وبكل لغات مصر 📚\nHi! I'm Stacy, your teacher for every school subject."
+        Persona.ALPHA -> "أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻\nAlpha here, your programming expert."
+        Persona.NEXUS -> "أنا نيكسوس، خبير التكنولوجيا والأجهزة - موبايلات، كمبيوتر، تطبيقات، ونصايح شراء 📱\nNexus online, your tech and gadgets expert."
+        Persona.KITTY -> "مياو! أنا كيتي، للكلام العادي والهزار - بس معلوماتي مظبوطة 🐾\nMeow! I'm Kitty, here for fun chats and correct facts."
         }
     }
 
@@ -694,7 +695,7 @@ class ChatActivity : AppCompatActivity() {
                     if (reply.tokensPerSecond > 0f)
                         "\n\n⚡ ${String.format(java.util.Locale.US, "%.1f", reply.tokensPerSecond)} tok/s"
                     else ""
-                addAiMessage(spoken + speedNote, speak = false)
+                addAiMessageRevealed(spoken + speedNote)
                 speak(spoken)
                 if (AlphaEngine.lastBatterySaver) {
                     addAiMessage("🔋 البطارية ضعيفة، فاشتغلت بوضع توفير الطاقة (أبطأ شوية بس بيوفر).")
@@ -742,7 +743,7 @@ class ChatActivity : AppCompatActivity() {
             stopThinkingUi()
             adapter.removeLastIfTyping()
             val (spoken, actions) = AlphaEngine.parseActions(reply)
-            addAiMessage(spoken.ifBlank { "اتنفذ ✅" }, speak = false)
+            addAiMessageRevealed(spoken.ifBlank { "اتنفذ ✅" })
             speak(spoken)
             if (actions.isNotEmpty()) {
                 confirmThenExecute(actions)
@@ -807,6 +808,13 @@ class ChatActivity : AppCompatActivity() {
         if (prefs.autoScroll && adapter.itemCount > 0) {
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         }
+    }
+
+    /** Adds an AI reply with the typewriter reveal, then persists history. */
+    private fun addAiMessageRevealed(text: String) {
+        adapter.addRevealed(ChatMessage(text, isUser = false))
+        scrollToBottom()
+        persistHistory() // full text is stored immediately - display only lags
     }
 
     private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {

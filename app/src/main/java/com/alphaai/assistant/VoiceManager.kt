@@ -103,8 +103,13 @@ object VoiceManager {
         if (arabic && prefs.neuralVoiceEnabled &&
             modelManager.isDownloaded(ModelCatalog.VOICE_ID) && !neuralFailed
         ) {
-            // sherpa-onnx handles long text fine in one pass
-            speakNeural(context, cleaned, rate)
+            // sherpa-onnx handles long text fine in one pass.
+            // The neural model is single-speaker, so persona identity comes
+            // from tempo: amplify each character's rate so the four voices
+            // are clearly distinct (teacher calm, cat playful, etc.).
+            val neuralSpeed = (rate * (1f + (persona.voiceRate - 1f) * 2.2f))
+                .coerceIn(0.6f, 1.6f)
+            speakNeural(context, cleaned, neuralSpeed)
         } else {
             speakChunkedAndroid(context, cleaned, arabic, rate, finalPitch)
         }

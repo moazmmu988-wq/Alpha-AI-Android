@@ -80,12 +80,19 @@
                 android:layout_marginTop="22dp"
                 android:text="نزل الموديل دلوقتي" />
 
+            <Button
+                android:id="@+id/onboardingVoiceButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:text="+ الصوت العربي HD (63MB)" />
+
             <TextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="10dp"
                 android:gravity="center"
-                android:text="التحميل بيكمل في الخلفية حتى لو قفلت التطبيق، وتقدر تكمل من غيره وتستخدم الـ cloud API."
+                android:text="التحميل بيكمل في الخلفية حتى لو قفلت التطبيق، وتقدر تكمل من غيره وتستخدم الـ cloud API. صوت HD طبيعي بيشتغل على موبايلك من غير نت."
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp" />
         </LinearLayout>

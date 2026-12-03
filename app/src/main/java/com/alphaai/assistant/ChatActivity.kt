@@ -255,8 +255,25 @@ class ChatActivity : AppCompatActivity() {
                     DownloadBus.Status.DONE -> {
                         downloadDialog?.dismiss()
                         if (state.targetId != ModelCatalog.VOICE_ID) {
-                            if (prefs.activeModelId == null) prefs.activeModelId = state.targetId
-                            addAiMessage("✅ ${state.label} اتم التحميل! دلوقتي أقدر أرد عليك من غير نت 🎉")
+                            val downloadedModel = ModelCatalog.modelById(state.targetId)
+                            // Only auto-activate a model this phone can safely
+                            // run - auto-activating a too-heavy model was the
+                            // main reason the app crashed after downloads.
+                            val fits = downloadedModel != null &&
+                                AlphaEngine.modelFitsDevice(this@ChatActivity, downloadedModel)
+                            if (prefs.activeModelId == null && fits) {
+                                prefs.activeModelId = state.targetId
+                                addAiMessage("✅ ${state.label} اتم التحميل! دلوقتي أقدر أرد عليك من غير نت 🎉")
+                            } else if (!fits) {
+                                val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
+                                addAiMessage(
+                                    "✅ ${state.label} اتم التحميل، بس النموذج ده تقيل على رام " +
+                                        "موبايلك وممكن يقفل التطبيق. الأنسب ليك: " +
+                                        "${recommended.displayName} - نزله من تاب Models وهيتفعل لوحده 💡"
+                                )
+                            } else {
+                                addAiMessage("✅ ${state.label} اتم التحميل! فعله من تاب Models لو عايز تستخدمه.")
+                            }
                         } else {
                             addAiMessage("✅ الصوت الجديد اتم تحميله! جربني دلوقتي 🎙️")
                         }
@@ -414,6 +431,9 @@ class ChatActivity : AppCompatActivity() {
                     this@ChatActivity, modelManager, model, history, text, persona, prefs
                 )
                 adapter.removeLastIfTyping()
+                if (reply.usedModelName != null) {
+                    addAiMessage("ℹ️ النموذج اللي اخترته تقيل على الرام دلوقتي، فرديت عليك بـ ${reply.usedModelName}.")
+                }
                 val spoken = reply.spokenText.ifBlank { "اتنفذ يا برنس ✅" }
                 val speedNote =
                     if (reply.tokensPerSecond > 0f)

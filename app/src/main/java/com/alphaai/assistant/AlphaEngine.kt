@@ -24,6 +24,9 @@ object AlphaEngine {
     val loadState: StateFlow<LoadState> = _loadState
 
     @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
     var lastTokensPerSecond: Float = 0f
         private set
 
@@ -34,7 +37,9 @@ object AlphaEngine {
     data class Reply(
         val spokenText: String,
         val actions: List<Action>,
-        val tokensPerSecond: Float
+        val tokensPerSecond: Float,
+        /** Set when the requested model was unsafe and a smaller one answered. */
+        val usedModelName: String? = null
     )
 
     data class Action(val verb: String, val arg: String)
@@ -80,13 +85,68 @@ object AlphaEngine {
         persona: Persona,
         prefs: Prefs
     ): Reply {
-        checkMemory(context, model)
+        appContext = context.applicationContext
+        // Crash-safe model choice: a model that is blocked (killed the app
+        // before) or does not fit the free RAM is never loaded; the largest
+        // safe downloaded model answers instead.
+        val safe = chooseSafeModel(context, modelManager, model)
+            ?: throw EngineException(
+                "This model is too heavy for the free RAM right now and no " +
+                    "smaller downloaded model is available. Download " +
+                    "${ModelCatalog.recommendedFor(totalRam(context)).displayName} " +
+                    "from the Models tab - it fits this phone."
+            )
+        checkMemory(context, safe, minOf(prefs.genContextSize, safe.contextSize))
         val prompt = buildPrompt(history, userText)
         val system = buildSystemPrompt(persona, prefs)
-        val raw = runWithRetry(modelManager, model, prompt, system, prefs)
+        val raw = runWithRetry(modelManager, safe, prompt, system, prefs)
         val (spoken, actions) = parseActions(raw)
-        return Reply(spoken, actions, lastTokensPerSecond)
+        return Reply(
+            spoken, actions, lastTokensPerSecond,
+            if (safe.id != model.id) safe.displayName else null
+        )
     }
+
+    private fun totalRam(context: Context): Long {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        return info.totalMem
+    }
+
+    /**
+     * The requested model if it is safe to load (not blocked, fits free
+     * RAM), else the largest downloaded model that is safe, else null.
+     */
+    private fun chooseSafeModel(
+        context: Context,
+        modelManager: ModelManager,
+        requested: ModelCatalog.LocalModel
+    ): ModelCatalog.LocalModel? {
+        val blocked = CrashLogger.blockedModels(context)
+        if (requested.id !in blocked && modelFitsDevice(context, requested)) return requested
+        return ModelCatalog.MODELS
+            .filter { it.id != requested.id && it.id !in blocked }
+            .filter { modelManager.isDownloaded(it.id) }
+            .filter { modelFitsDevice(context, it) }
+            .maxByOrNull { it.totalBytes }
+    }
+
+    /** Conservative check: model file + KV cache estimate + safety margin. */
+    fun modelFitsDevice(context: Context, model: ModelCatalog.LocalModel): Boolean {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (info.lowMemory) return false
+        val ctxSize = minOf(2048, model.contextSize)
+        val needed = model.totalBytes + kvEstimate(ctxSize) + SAFETY_MARGIN
+        return info.availMem >= needed
+    }
+
+    /** Rough KV-cache + compute-buffer estimate (~160 KB per context token). */
+    private fun kvEstimate(contextSize: Int): Long = contextSize * 160L * 1024L
+
+    private const val SAFETY_MARGIN: Long = 550L * 1024 * 1024
 
     private fun buildPrompt(history: List<AiClient.ChatTurn>, userText: String): String =
         buildString {
@@ -98,15 +158,16 @@ object AlphaEngine {
             append("User: ").append(userText.trim())
         }
 
-    private fun checkMemory(context: Context, model: ModelCatalog.LocalModel) {
+    private fun checkMemory(context: Context, model: ModelCatalog.LocalModel, ctxSize: Int) {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        val needed = (model.totalBytes * 1.05).toLong()
-        if (info.availMem < needed) {
+        val needed = model.totalBytes + kvEstimate(ctxSize) + SAFETY_MARGIN
+        if (info.lowMemory || info.availMem < needed) {
             throw EngineException(
                 "Not enough free RAM (${ModelCatalog.formatSize(info.availMem)} free, " +
-                    "${ModelCatalog.formatSize(needed)} needed). Try a smaller model."
+                    "about ${ModelCatalog.formatSize(needed)} needed for this model). " +
+                    "Close other apps or use a smaller model from the Models tab."
             )
         }
     }
@@ -123,10 +184,21 @@ object AlphaEngine {
         var lastFailure: Exception? = null
         while (attempt < 2) {
             attempt++
+            val ctx = appContext
+            if (ctx != null) {
+                // Native crashes skip every catch; this breadcrumb is the only
+                // evidence left for the next launch.
+                CrashLogger.breadcrumb(
+                    ctx,
+                    "loading model ${model.id} (${model.displayName}, " +
+                        "${ModelCatalog.formatSize(model.totalBytes)}), attempt $attempt"
+                )
+            }
             try {
                 _loadState.value = LoadState.LOADING
                 val llm = LlmEngine.ensureLoaded(path, llamaConfig(model, prefs))
                 _loadState.value = LoadState.LOADED
+                if (ctx != null) CrashLogger.breadcrumb(ctx, "running inference with model ${model.id}")
                 val result = dev.ffmpegkit.llama.Llama.complete(
                     model = llm,
                     prompt = prompt,
@@ -135,7 +207,21 @@ object AlphaEngine {
                 )
                 lastTokensPerSecond = result.tokensPerSecond
                 lastError = null
+                if (ctx != null) CrashLogger.clearBreadcrumb(ctx)
                 return result.text.trim()
+            } catch (e: OutOfMemoryError) {
+                lastFailure = EngineException("out of memory")
+                lastError = "out of memory"
+                _loadState.value = LoadState.ERROR
+                if (ctx != null) {
+                    CrashLogger.blockModel(ctx, model.id, "OutOfMemoryError during load/run")
+                    CrashLogger.clearBreadcrumb(ctx)
+                }
+                LlmEngine.release()
+                throw EngineException(
+                    "Not enough memory for ${model.displayName} - it has been " +
+                        "blocked automatically. Use a smaller model from the Models tab."
+                )
             } catch (e: Exception) {
                 lastFailure = e
                 lastError = e.message
@@ -143,6 +229,7 @@ object AlphaEngine {
                 LlmEngine.release() // fresh load on retry
             }
         }
+        if (appContext != null) CrashLogger.clearBreadcrumb(appContext!!)
         throw EngineException(lastFailure?.message ?: "inference failed")
     }
 

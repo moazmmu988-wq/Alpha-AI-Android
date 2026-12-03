@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
         prefs = Prefs(this)
+        showCrashReportIfAny()
 
         // Ask for every runtime permission once, on first launch
         if (!prefs.permissionsAsked) {
@@ -68,6 +69,51 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, MoreActivity::class.java))
         }
         binding.centerFab.setOnClickListener { openChat(Persona.KITTY) }
+    }
+
+    /**
+     * If the previous run crashed (Java crash saved, or a leftover native
+     * breadcrumb), show the report once with Copy/Share so the user can send
+     * it. A model that killed the process is blocked automatically.
+     */
+    private fun showCrashReportIfAny() {
+        val report = CrashLogger.pendingReport(this) ?: return
+        // Block the model that was loading/running when the process died.
+        CrashLogger.breadcrumbModelId(this)?.let {
+            CrashLogger.blockModel(this, it, "process died during this model")
+        }
+        val short = if (report.length > 1600) report.take(1600) + "\n…" else report
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Alpha AI قفل لوحده المرة اللي فاتت")
+            .setMessage(
+                "التطبيق اتقفل بشكل غير متوقع آخر مرة. لو فيه نموذج تسبب في كده " +
+                    "اتمنع تلقائيًا عشان ميكراشش تاني. ابعت التقرير ده لدعم ألفا لو " +
+                    "المشكلة اتكررت:\n\n$short"
+            )
+            .setPositiveButton("نسخ التقرير") { _, _ ->
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Alpha AI crash report", report)
+                )
+                CrashLogger.clearReports(this)
+            }
+            .setNeutralButton("مشاركة") { _, _ ->
+                runCatching {
+                    startActivity(
+                        Intent.createChooser(
+                            Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, report)
+                            },
+                            "Alpha AI crash report"
+                        )
+                    )
+                }
+                CrashLogger.clearReports(this)
+            }
+            .setNegativeButton("تمام") { _, _ -> CrashLogger.clearReports(this) }
+            .show()
     }
 
     /** Every runtime permission the app can use, batched into one request. */

@@ -149,8 +149,28 @@ class ModelsActivity : AppCompatActivity() {
                     else -> "${model.quant} · recommended for ${model.ramLabel} · one model works with all characters"
                 }
                 holder.activeButton.setOnClickListener {
-                    prefs.activeModelId = model.id
-                    notifyDataSetChanged()
+                    // Warn before activating a model that is too heavy for
+                    // this phone's RAM - that activation was the main crash.
+                    if (!AlphaEngine.modelFitsDevice(this@ModelsActivity, model)) {
+                        AlertDialog.Builder(this@ModelsActivity)
+                            .setTitle("Heavy model ⚠️")
+                            .setMessage(
+                                "${model.displayName} needs more free RAM than this phone " +
+                                    "usually has - it may close the app while loading. " +
+                                    "Recommended for you: " +
+                                    ModelCatalog.recommendedFor(deviceRamBytes()).displayName +
+                                    ". Activate anyway?"
+                            )
+                            .setPositiveButton("Activate anyway") { _, _ ->
+                                prefs.activeModelId = model.id
+                                notifyDataSetChanged()
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    } else {
+                        prefs.activeModelId = model.id
+                        notifyDataSetChanged()
+                    }
                 }
             }
 

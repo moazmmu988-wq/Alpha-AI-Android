@@ -264,18 +264,24 @@ class AssistantService : Service(), VoiceManager.Listener {
         private const val NOTIF_ID = 4201
 
         fun start(context: Context) {
-            val intent = Intent(context, AssistantService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            // Starting a microphone foreground service is restricted from
+            // background (e.g. after boot); never crash the caller over it.
+            runCatching {
+                val intent = Intent(context, AssistantService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
             }
         }
 
         fun stop(context: Context) {
-            context.startService(
-                Intent(context, AssistantService::class.java).setAction(ACTION_STOP)
-            )
+            runCatching {
+                context.startService(
+                    Intent(context, AssistantService::class.java).setAction(ACTION_STOP)
+                )
+            }
         }
     }
 }

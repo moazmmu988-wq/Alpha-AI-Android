@@ -45,13 +45,31 @@ class DownloadService : Service() {
                 return START_STICKY
             }
             ACTION_DOWNLOAD -> {
+                // Go foreground FIRST, before any check: the system kills the
+                // app if a started foreground service does not call
+                // startForeground within a few seconds (this was a real crash
+                // when the Wi-Fi-only gate returned early).
+                runCatching { startForegroundWithProgress("Preparing download…", 0, 0) }
                 val target = intent.getStringExtra(EXTRA_TARGET) ?: return START_NOT_STICKY
                 if (DownloadBus.isBusy()) {
                     DownloadBus.enqueue(target)
                     updateNotification("Queued: ${modelManager.targetLabel(target)}", 0, 0, false)
                     return START_STICKY
                 }
-                startTarget(target)
+                try {
+                    startTarget(target)
+                } catch (t: Throwable) {
+                    CrashLogger.breadcrumb(this, "download start failed for $target: ${t.message}")
+                    DownloadBus.publish(
+                        DownloadBus.State(
+                            target, modelManager.targetLabel(target), 0,
+                            modelManager.targetTotalBytes(target), DownloadBus.Status.ERROR,
+                            t.message ?: "download could not start"
+                        )
+                    )
+                    runCatching { notifyFinished("Download failed to start: ${t.message ?: ""}") }
+                    stopSelf()
+                }
             }
         }
         return START_STICKY
@@ -83,12 +101,29 @@ class DownloadService : Service() {
             stopSelf()
             return
         }
+        // Storage precheck: fail cleanly instead of crashing mid-download
+        val totalNeeded = modelManager.targetTotalBytes(targetId)
+        val free = modelManager.freeBytes()
+        if (free > 0 && free < totalNeeded) {
+            DownloadBus.publish(
+                DownloadBus.State(
+                    targetId, modelManager.targetLabel(targetId), 0, totalNeeded,
+                    DownloadBus.Status.ERROR,
+                    "Not enough storage: ${ModelCatalog.formatSize(free)} free, " +
+                        "${ModelCatalog.formatSize(totalNeeded)} needed"
+                )
+            )
+            runCatching { notifyFinished("Not enough storage for ${modelManager.targetLabel(targetId)}") }
+            stopSelf()
+            return
+        }
         DownloadBus.markRunning(targetId)
         val label = modelManager.targetLabel(targetId)
         val total = modelManager.targetTotalBytes(targetId)
         lastDone = 0
         lastTime = System.currentTimeMillis()
         lastSpeedText = ""
+        CrashLogger.breadcrumb(this, "downloading $targetId ($label)")
         startForegroundWithProgress(label, 0, total)
 
         scope.launch {
@@ -111,7 +146,9 @@ class DownloadService : Service() {
                     DownloadBus.State(targetId, label, total, total, DownloadBus.Status.DONE)
                 )
                 notifyFinished("Downloaded: $label")
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
+                // Catch everything (incl. OutOfMemoryError): a download must
+                // never take the whole app down.
                 val cancelled = DownloadBus.isCancelRequested()
                 DownloadBus.publish(
                     DownloadBus.State(
@@ -125,6 +162,7 @@ class DownloadService : Service() {
                     else "Download failed: $label - ${e.message ?: "check connection"}"
                 )
             } finally {
+                CrashLogger.clearBreadcrumb(this@DownloadService)
                 DownloadBus.markRunning(null)
                 val next = DownloadBus.nextTarget()
                 if (next != null && !DownloadBus.isCancelRequested()) {
@@ -147,7 +185,10 @@ class DownloadService : Service() {
     }
 
     private fun updateNotification(label: String, done: Long, total: Long, ongoing: Boolean) {
-        notificationManager.notify(NOTIF_ID, buildNotification(label, done, total, ongoing))
+        // A notification problem must never kill the download.
+        runCatching {
+            notificationManager.notify(NOTIF_ID, buildNotification(label, done, total, ongoing))
+        }
     }
 
     private fun notifyFinished(text: String) {
@@ -157,7 +198,7 @@ class DownloadService : Service() {
             .setContentText(text)
             .setAutoCancel(true)
             .build()
-        notificationManager.notify(NOTIF_ID + 1, notification)
+        runCatching { notificationManager.notify(NOTIF_ID + 1, notification) }
     }
 
     private fun buildNotification(label: String, done: Long, total: Long, ongoing: Boolean): Notification {
@@ -218,9 +259,20 @@ class DownloadService : Service() {
         }
 
         fun cancel(context: Context) {
-            context.startService(
-                Intent(context, DownloadService::class.java).setAction(ACTION_CANCEL)
-            )
+            // Background start restrictions must never crash the caller.
+            runCatching {
+                context.startService(
+                    Intent(context, DownloadService::class.java).setAction(ACTION_CANCEL)
+                )
+            }.onFailure {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        context.startForegroundService(
+                            Intent(context, DownloadService::class.java).setAction(ACTION_CANCEL)
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -341,6 +341,9 @@ class AssistantService : Service(), VoiceManager.Listener {
     private fun silentDelay(base: Long): Long {
         silentTurns++
         val idleMs = System.currentTimeMillis() - lastSpeechAt
+        // Raw mode never times out: the mic stays open until the app or the
+        // user closes it. Only the recognizer loop backs off and leaves.
+        if (prefs.rawAudioMode) return minOf(base * (1L shl minOf(silentTurns, 4)), 8_000L)
         if (silentTurns > 14 || idleMs > 120_000L) {
             AppLog.add("listen", "idle out after $silentTurns silent turns")
             stopContinuousQuietly()
@@ -539,6 +542,9 @@ class AssistantService : Service(), VoiceManager.Listener {
     // ---------- VoiceManager.Listener (pause mic while speaking) ----------
 
     override fun onSpeechStart() {
+        // The one thing that must never fail: while the assistant talks, the
+        // microphone is closed. Raw capture is released here, not paused.
+        runCatching { RawAudio.stop() }
         stopListening()
     }
 
@@ -550,7 +556,12 @@ class AssistantService : Service(), VoiceManager.Listener {
         }
         // Audible cue: the mic is open again
         if (prefs.listeningBeep) VoiceManager.beep()
-        scheduleRelisten(300)
+        if (prefs.rawAudioMode) {
+            // Straight back to capture: no timer, no gap.
+            startRawListening()
+        } else {
+            scheduleRelisten(300)
+        }
     }
 
     override fun onDestroy() {

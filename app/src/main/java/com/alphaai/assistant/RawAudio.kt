@@ -30,8 +30,14 @@ object RawAudio {
     const val SAMPLE_RATE = 16_000
     private const val PRE_ROLL_MS = 1_500
     private const val MIN_UTTERANCE_MS = 450
-    private const val MAX_UTTERANCE_MS = 15_000
-    private const val END_SILENCE_MS = 700
+    private const val MAX_UTTERANCE_MS = 30_000
+    /**
+     * He asked for ten seconds of silence before a turn counts as finished.
+     * It is a deliberate delay: the reply arrives ten seconds after he stops
+     * talking, and it is worth it because a pause mid-thought no longer cuts
+     * him off.
+     */
+    private const val END_SILENCE_MS = 10_000
 
     @Volatile
     private var running = false

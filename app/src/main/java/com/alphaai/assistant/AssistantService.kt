@@ -169,6 +169,7 @@ class AssistantService : Service(), VoiceManager.Listener {
                 return
             }
         }
+        if (!MicOwner.acquire("service")) return
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             recognizer = it
             it.setRecognitionListener(listener)
@@ -186,6 +187,7 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     private fun stopListening() {
         runCatching { recognizer?.stopListening() }
+        MicOwner.release("service")
     }
 
     private val listener = object : RecognitionListener {

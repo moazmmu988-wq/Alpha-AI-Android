@@ -780,6 +780,10 @@ class ChatActivity : AppCompatActivity() {
             toast(if (isArabicUi()) "التعرف الصوتي مش متاح على الجهاز ده" else "Speech recognition is not available on this device")
             return
         }
+        if (!MicOwner.acquire("chat")) {
+            toast(if (isArabicUi()) "المايك مشغول في مكان تاني دلوقتي" else "The mic is busy right now")
+            return
+        }
         wakeMode = wake
         val lang = if (prefs.autoLanguage && lastLang.isNotBlank()) lastLang else prefs.voiceLanguage
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -821,6 +825,7 @@ class ChatActivity : AppCompatActivity() {
     private fun stopListeningUi() {
         listening = false
         wakeMode = false
+        MicOwner.release("chat")
         VoiceSession.listening = false
         VoiceSession.stopSilenceWatch()
         VoiceSession.abandonFocus(this)
@@ -1486,6 +1491,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        MicOwner.release("chat")
         SendGate.onPending = null
         AppGridSheet.onOpen = null
         VoiceSession.stopSilenceWatch()

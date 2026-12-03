@@ -96,6 +96,7 @@ class VoiceService : Service() {
 
     override fun onDestroy() {
         running = false
+        MicOwner.release("voice")
         releaseRecognizer()
         super.onDestroy()
     }
@@ -172,6 +173,10 @@ class VoiceService : Service() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             VoiceBus.error("التعرف الصوتي مش متاح على الجهاز ده.")
             stopEverything()
+            return
+        }
+        if (!MicOwner.acquire("voice")) {
+            VoiceBus.error("المايك مشغول في مكان تاني، هجرب تاني بعد شوية.")
             return
         }
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
@@ -339,6 +344,7 @@ class VoiceService : Service() {
     private fun stopEverything() {
         running = false
         listening = false
+        MicOwner.release("voice")
         VoiceSession.listening = false
         VoiceSession.stopSilenceWatch()
         releaseRecognizer()

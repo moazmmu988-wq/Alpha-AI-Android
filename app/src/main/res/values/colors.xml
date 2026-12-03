@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="blue_900">#1E3A8A</color>
+    <color name="blue_700">#1D4ED8</color>
+    <color name="blue_600">#2563EB</color>
+    <color name="blue_500">#3B82F6</color>
+    <color name="blue_400">#60A5FA</color>
+    <color name="blue_100">#DBEAFE</color>
+    <color name="sky_100">#E0F2FE</color>
+    <color name="bg_light">#EAF4FF</color>
+    <color name="card_stroke">#D5E6FF</color>
+    <color name="text_primary">#0F172A</color>
+    <color name="text_secondary">#64748B</color>
+    <color name="white">#FFFFFF</color>
+    <color name="gold_400">#F59E0B</color>
+    <color name="gold_100">#FEF3C7</color>
+    <color name="ic_launcher_background">#2563EB</color>
+</resources>

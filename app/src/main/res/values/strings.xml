@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alpha AI</string>
+    <string name="app_tagline">Your Intelligent Companion</string>
+    <string name="welcome_back">Welcome Back</string>
+    <string name="welcome_arabic">أهلاً بك في Alpha AI 💙</string>
+    <string name="welcome_sub">Your AI assistant is ready to make your life easier ✨</string>
+    <string name="start_chat">Start Chat</string>
+    <string name="download_models">Download Models</string>
+    <string name="our_characters">✨ Our AI Characters</string>
+    <string name="choose_companion">Choose your companion</string>
+    <string name="chat_now">Chat Now</string>
+    <string name="nav_home">Home</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_models">Models</string>
+    <string name="nav_more">More</string>
+    <string name="type_message">Type a message or tap the mic…</string>
+    <string name="listening">Listening…</string>
+    <string name="online">Online</string>
+    <string name="skills_expertise">Skills &amp; Expertise</string>
+    <string name="tech_stack">Tech Stack</string>
+    <string name="design_philosophy">Design Philosophy</string>
+    <string name="quote">"Design is not just what it looks like, but how it works."</string>
+    <string name="quote_author">— Alpha AI</string>
+    <string name="lets_build">Let\'s Build Something Extraordinary</string>
+    <string name="lets_build_sub">Have a project in mind or want to collaborate? I\'m always open to new opportunities.</string>
+    <string name="get_in_touch">Get in Touch</string>
+    <string name="contact_title">Contact</string>
+    <string name="settings_title">Settings</string>
+    <string name="api_settings">AI Model API</string>
+    <string name="api_base_url">API base URL</string>
+    <string name="api_key">API key</string>
+    <string name="api_model">Model name</string>
+    <string name="save">Save</string>
+    <string name="saved">Saved ✓</string>
+    <string name="assistant_settings">Default Assistant</string>
+    <string name="assistant_explain">Make Alpha AI your device\'s default digital assistant, so long-pressing home or the assistant gesture opens it.</string>
+    <string name="set_default_assistant">Set as default assistant</string>
+    <string name="assistant_is_default">Alpha AI is your default assistant ✓</string>
+    <string name="voice_settings">Voice</string>
+    <string name="speak_replies">Speak replies out loud</string>
+    <string name="voice_language">Voice language</string>
+    <string name="models_title">AI Models</string>
+    <string name="about_title">About</string>
+</resources>

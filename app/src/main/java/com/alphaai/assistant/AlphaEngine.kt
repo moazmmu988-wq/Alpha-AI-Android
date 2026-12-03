@@ -199,7 +199,8 @@ object AlphaEngine {
                 runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
             }.getOrDefault(raw)
         }
-        val (spoken, actions) = parseActions(raw)
+        val (rawSpoken, actions) = parseActions(raw)
+        val spoken = sanitizeReply(rawSpoken, persona.displayName)
         // Session stats
         prefs.totalRepliesGenerated = prefs.totalRepliesGenerated + 1
         if (lastTokensPerSecond > 0f) {
@@ -503,6 +504,34 @@ object AlphaEngine {
     // ---------- action parsing ----------
 
     private val ACTION_PATTERN = Regex("\\[\\[([a-z_]+):?([^\\]]*)\\]\\]")
+
+    /**
+     * Small models echo the prompt or label their own lines ("KITTY:", "انت:").
+     * Strip that so the chat shows the answer only.
+     */
+    fun sanitizeReply(text: String, personaName: String): String {
+        var out = text
+        // Cut the reply where the model starts writing the next user turn
+        for (marker in listOf("\nUser:", "\nuser:", "\nالمستخدم:", "\nأنا:")) {
+            val idx = out.indexOf(marker)
+            if (idx > 0) out = out.substring(0, idx)
+        }
+        // Drop a leading speaker label on the first line
+        val labels = listOf(
+            "$personaName:", "${personaName.lowercase()}:", "Assistant:", "assistant:",
+            "انت:", "أنت:", "الرد:", "AI:"
+        )
+        val lines = out.lines().toMutableList()
+        while (lines.isNotEmpty()) {
+            val first = lines.first().trim()
+            val label = labels.firstOrNull { first.startsWith(it) }
+            if (label != null) {
+                lines[0] = first.removePrefix(label).trim()
+                if (lines[0].isEmpty()) lines.removeAt(0) else break
+            } else break
+        }
+        return lines.joinToString("\n").trim()
+    }
 
     /** Splits a raw model reply into speakable text and phone actions. */
     fun parseActions(raw: String): Pair<String, List<Action>> {

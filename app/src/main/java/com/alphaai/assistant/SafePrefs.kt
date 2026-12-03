@@ -43,7 +43,7 @@ class SafePrefs private constructor(
         runCatching { delegate?.getBoolean(key, defValue) }.getOrNull() ?: defValue
 
     override fun contains(key: String?): Boolean =
-        runCatching { delegate?.contains(key) }.getOrDefault(false)
+        runCatching { delegate?.contains(key) ?: false }.getOrDefault(false)
 
     override fun edit(): SharedPreferences.Editor =
         SafeEditor(runCatching { delegate?.edit() }.getOrNull())

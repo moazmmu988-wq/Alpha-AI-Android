@@ -53,6 +53,10 @@ class ChatActivity : AppCompatActivity() {
     /** Silent turns in a row while listening, and when speech was last heard. */
     private var silentTurns = 0
     private var lastSpeechAt = 0L
+
+    /** The newest partial transcript, so a turn without a final result is not lost. */
+    private var lastPartial = ""
+    private var lastPartialAt = 0L
     /** This pass is a passive wake-word pass, not a real question. */
     private var wakeMode = false
     private var wakeRestartAt = 0L
@@ -677,8 +681,9 @@ class ChatActivity : AppCompatActivity() {
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
                     VoiceSession.stopSilenceWatch()
+                    val scores = results?.getFloatArray(SpeechRecognizer.EXTRA_CONFIDENCE_SCORES)
                     if (wakeMode) {
-                        if (checkWakePhrase(text)) {
+                        if (checkWakePhrase(text, scores)) {
                             wakeMode = false
                             enterHandsFree(fromWake = true)
                         } else {
@@ -715,6 +720,20 @@ class ChatActivity : AppCompatActivity() {
 
                 override fun onError(error: Int) {
                     VoiceSession.stopSilenceWatch()
+                    // No final result, but there was speech a moment ago: use
+                    // the last stable partial instead of asking him to repeat.
+                    if ((error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                        lastPartial.isNotBlank() &&
+                        System.currentTimeMillis() - lastPartialAt < 5_000L
+                    ) {
+                        val recovered = lastPartial.trim()
+                        lastPartial = ""
+                        stopListeningUi()
+                        binding.messageInput.setText("")
+                        handleUserText(recovered, isRetry = false, fromVoice = true)
+                        return
+                    }
                     val silent = error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
                     if (wakeMode) {
@@ -793,6 +812,17 @@ class ChatActivity : AppCompatActivity() {
 
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onPartialResults(partialResults: Bundle?) {
+                    // The recognizer repeats the same partial many times a
+                    // second. Identical text is dropped, and the newest text is
+                    // remembered so a turn that ends without a final result can
+                    // still be used instead of losing what he said.
+                    val live = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                    if (live != null && live != lastPartial) {
+                        lastPartial = live
+                        lastPartialAt = System.currentTimeMillis()
+                    }
                     if (!prefs.showPartials) return
                     // Live dictation: show the partial text in the input field
                     val partial = partialResults
@@ -849,6 +879,9 @@ class ChatActivity : AppCompatActivity() {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ar-EG")
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
+            // On-device recognition first: a wake pass must not cost a network
+            // round trip, and the phone should hear its own name offline.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
             if (prefs.autoLanguage) {
                 putExtra(
                     RecognizerIntent.EXTRA_SUPPORTED_LANGUAGES,
@@ -944,15 +977,11 @@ class ChatActivity : AppCompatActivity() {
         startListening()
     }
 
-    /** True when the wake phrase is in what he just said. */
-    private fun checkWakePhrase(text: String): Boolean {
+    /** True when the utterance opens with the wake phrase (يا ألفا and friends). */
+    private fun checkWakePhrase(text: String, scores: FloatArray? = null): Boolean {
         if (text.isBlank()) return false
-        val said = normalizeAr(text)
-        val phrase = normalizeAr(prefs.wakeWord.ifBlank { "يا كيتي" })
-        if (phrase.isNotBlank() && said.contains(phrase)) return true
-        // The recognizer drops the vocative "يا" most of the time
-        val core = phrase.replace("يا", "").trim()
-        return core.length >= 3 && said.contains(core)
+        if (!WakeWord.heard(text)) return false
+        return WakeWord.confident(scores)
     }
 
     private fun restartWakeListening() {

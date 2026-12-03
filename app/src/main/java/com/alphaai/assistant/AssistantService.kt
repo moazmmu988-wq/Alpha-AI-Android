@@ -181,6 +181,9 @@ class AssistantService : Service(), VoiceManager.Listener {
             )
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, prefs.voiceLanguage)
             putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, false)
+            // Local recognition first, so the background loop does not depend
+            // on the network for hearing its own wake word.
+            putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
         }
         runCatching { rec.startListening(intent) }
     }
@@ -284,14 +287,14 @@ class AssistantService : Service(), VoiceManager.Listener {
         // Optional wake word: only react when the phrase starts with it
         var text = rawText
         if (prefs.wakeWordEnabled) {
-            val lower = rawText.lowercase()
-            val prefixes = listOf("alpha", "ألفا", "الفا", "يا ألفا", "يا الفا")
-            val matched = prefixes.firstOrNull { lower.startsWith(it) }
-            if (matched == null) {
+            // Only an utterance that opens with the wake phrase is acted on.
+            // Everything else is ignored: not transcribed, not sent anywhere.
+            val rest = WakeWord.strip(rawText)
+            if (rest == null) {
                 scheduleRelisten(300)
                 return
             }
-            text = rawText.substring(matched.length).trim()
+            text = rest
             if (text.isEmpty()) {
                 setBusy()
                 speakAndResume("أمرني؟")
@@ -472,6 +475,13 @@ class AssistantService : Service(), VoiceManager.Listener {
             private set
 
         const val ACTION_STOP = "com.alphaai.assistant.action.STOP_LISTENING"
+
+        /** Stops background listening from anywhere, without a crash if it is off. */
+        fun stopNow(context: Context) {
+            runCatching {
+                context.stopService(Intent(context, AssistantService::class.java))
+            }
+        }
         private const val CHANNEL_ID = "background_listening"
         private const val NOTIF_ID = 4201
 

@@ -76,6 +76,52 @@ class CommandProcessor(private val context: Context) {
         val memResult = handleMemory(raw, text, ar)
         if (memResult != null) return memResult
 
+        // ---- mic telemetry and the hard privacy switch ----
+        if (matches(
+                text, "المايك شغال", "حالة المايك", "المايك بيتسمع", "mic status",
+                "is the mic on"
+            )
+        ) {
+            val p = Prefs(context)
+            val listening = VoiceSession.listening || AssistantService.instance != null
+            val level = (VoiceSession.level * 100f).toInt().coerceIn(0, 100)
+            val continuous = if (p.backgroundListening) "شغال" else "مقفول"
+            val wake = if (p.wakeWordEnabled) "شغال (يا ألفا)" else "مقفول"
+            return Result(
+                true,
+                if (ar) {
+                    "المايك: " + (if (listening) "بيتسمع دلوقتي" else "مقفول") +
+                        " · مستوى الصوت $level% · الاستماع المستمر: $continuous · كلمة التنبيه: $wake"
+                } else {
+                    "Mic: " + (if (listening) "listening" else "off") +
+                        " · level $level% · continuous: $continuous · wake word: $wake"
+                }
+            )
+        }
+
+        if (matches(text, "اقفل المايك", "وقف الاستماع", "خصوصية", "mute the mic", "stop listening")) {
+            val p = Prefs(context)
+            p.backgroundListening = false
+            p.wakeWordEnabled = false
+            runCatching { AssistantService.stopNow(context) }
+            VoiceSession.listening = false
+            VoiceSession.level = 0f
+            return Result(
+                true,
+                if (ar) "المايك اتقفل خلاص ومفيش حاجة بتتسجل. قول \"افتح المايك\" لما تحتاجني."
+                else "The mic is off and nothing is being recorded."
+            )
+        }
+
+        if (matches(text, "افتح المايك", "شغل الاستماع", "turn the mic on", "start listening again")) {
+            Prefs(context).wakeWordEnabled = true
+            return Result(
+                true,
+                if (ar) "المايك رجع شغال، وناديني \"يا ألفا\"."
+                else "The mic is on again. Say \"يا ألفا\"."
+            )
+        }
+
         // Back is an intent, not a key press: it reads the screen, takes one
         // step, and proves the step landed before saying anything.
         if (matches(

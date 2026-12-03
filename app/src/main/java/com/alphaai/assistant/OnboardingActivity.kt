@@ -119,7 +119,6 @@ class OnboardingActivity : AppCompatActivity() {
         val perms = mutableListOf(
             android.Manifest.permission.RECORD_AUDIO,
             android.Manifest.permission.READ_CONTACTS,
-            android.Manifest.permission.CALL_PHONE,
             android.Manifest.permission.POST_NOTIFICATIONS
         )
         return perms

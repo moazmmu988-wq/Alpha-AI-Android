@@ -104,6 +104,18 @@ class BubbleService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * The bubble is a voice surface: opening it puts the assistant in voice
+     * mode with the microphone already listening, so he can just talk.
+     */
+    private fun startVoiceModeIfWanted() {
+        runCatching {
+            if (Prefs(this).inputMode == "voice") {
+                AssistantService.start(this)
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this)
@@ -117,6 +129,7 @@ class BubbleService : Service() {
         }
         addBubble()
         startPulse()
+        startVoiceModeIfWanted()
     }
 
     override fun onDestroy() {

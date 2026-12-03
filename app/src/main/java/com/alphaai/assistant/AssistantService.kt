@@ -197,7 +197,7 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     private fun stopListening() {
         runCatching { recognizer?.stopListening() }
-        runCatching { RawAudio.stop() }
+        // The raw session is NOT closed here: it lives as long as the service.
         VoiceSession.listening = false
         MicOwner.release("service")
         MicOwner.release("raw")
@@ -249,8 +249,8 @@ class AssistantService : Service(), VoiceManager.Listener {
         if (!active || busy) return
         if (loopGuardTripped()) {
             AppLog.add("raw", "loop guard: too many answers, pausing")
-            runCatching { RawAudio.stop() }
-            scheduleRelisten(8_000)
+            RawAudio.mute(true)
+            handler.postDelayed({ RawAudio.mute(false) }, 8_000)
             return
         }
         setBusy()
@@ -542,10 +542,12 @@ class AssistantService : Service(), VoiceManager.Listener {
     // ---------- VoiceManager.Listener (pause mic while speaking) ----------
 
     override fun onSpeechStart() {
-        // The one thing that must never fail: while the assistant talks, the
-        // microphone is closed. Raw capture is released here, not paused.
-        runCatching { RawAudio.stop() }
-        stopListening()
+        // The session stays open; the incoming audio is dropped instead. This
+        // is the one thing that must never fail, so it is a flag, not a
+        // close-and-reopen that can race with the capture thread.
+        RawAudio.mute(true)
+        runCatching { recognizer?.stopListening() }
+        VoiceSession.listening = false
     }
 
     override fun onSpeechDone() {
@@ -557,8 +559,9 @@ class AssistantService : Service(), VoiceManager.Listener {
         // Audible cue: the mic is open again
         if (prefs.listeningBeep) VoiceManager.beep()
         if (prefs.rawAudioMode) {
-            // Straight back to capture: no timer, no gap.
-            startRawListening()
+            // Same session, unmuted: no reopen, no gap.
+            RawAudio.mute(false)
+            if (!RawAudio.isRunning()) startRawListening() else VoiceSession.listening = true
         } else {
             scheduleRelisten(300)
         }

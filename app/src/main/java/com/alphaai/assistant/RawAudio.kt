@@ -57,6 +57,22 @@ object RawAudio {
 
     fun isRunning(): Boolean = running
 
+    /**
+     * While the assistant speaks the session stays open and the samples are
+     * simply dropped. Opening and closing AudioRecord for every sentence is
+     * what drained resources and crashed, so there is exactly one session for
+     * the lifetime of the listener.
+     */
+    @Volatile
+    private var muted = false
+
+    fun mute(on: Boolean) {
+        muted = on
+        if (on) level = 0f
+    }
+
+    fun isMuted(): Boolean = muted
+
     @SuppressLint("MissingPermission")
     fun start(
         context: Context,
@@ -129,6 +145,14 @@ object RawAudio {
             val read = rec.read(chunk, 0, chunk.size)
             if (read <= 0) {
                 if (read < 0) onError("المايك فصل")
+                continue
+            }
+            if (muted) {
+                // The session keeps running; nothing is kept while it talks.
+                speaking = false
+                utterance.clear()
+                silentMs = 0
+                level = 0f
                 continue
             }
             for (i in 0 until read) {

@@ -118,6 +118,8 @@ class MainActivity : AppCompatActivity() {
 
         // Hero buttons
         binding.startChatButton.setOnClickListener { openChat(defaultPersona()) }
+        // The app grid, one tap from the home screen
+        binding.appsButton.setOnClickListener { AppGridSheet.show(this) }
         binding.downloadModelsButton.setOnClickListener {
             startActivity(Intent(this, CloudSetupActivity::class.java))
         }

@@ -171,16 +171,59 @@ class ChatActivity : AppCompatActivity() {
             } else false
         }
 
-        binding.micButton.setOnClickListener {
-            if (prefs.hapticsEnabled) {
-                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        // A deliberate press, not a touch: too short is ignored, a drag is a
+        // scroll, and a long hold is the hands-free switch.
+        val slop = android.view.ViewConfiguration.get(this).scaledTouchSlop
+        var downAt = 0L
+        var downX = 0f
+        var downY = 0f
+        var dragged = false
+        binding.micButton.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downAt = System.currentTimeMillis()
+                    downX = event.rawX
+                    downY = event.rawY
+                    dragged = false
+                    view.isPressed = true
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    if (Math.abs(event.rawX - downX) > slop ||
+                        Math.abs(event.rawY - downY) > slop
+                    ) {
+                        dragged = true
+                        view.isPressed = false
+                    }
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_UP -> {
+                    view.isPressed = false
+                    val held = System.currentTimeMillis() - downAt
+                    if (!dragged && held >= 900L) {
+                        if (prefs.hapticsEnabled) {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                        }
+                        toggleHandsFree()
+                    } else if (!dragged && held >= 300L) {
+                        if (prefs.hapticsEnabled) {
+                            view.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+                        }
+                        onMicClicked()
+                    }
+                    true
+                }
+
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    dragged = true
+                    view.isPressed = false
+                    true
+                }
+
+                else -> false
             }
-            onMicClicked()
-        }
-        // Long-press: hands-free on/off, so the mode is one gesture away
-        binding.micButton.setOnLongClickListener {
-            toggleHandsFree()
-            true
         }
 
         binding.newChatButton.setOnClickListener {
@@ -200,6 +243,10 @@ class ChatActivity : AppCompatActivity() {
                 .show()
         }
         binding.stopSpeakButton.setOnClickListener { VoiceManager.stop() }
+
+        AppGridSheet.onOpen = {
+            runOnUiThread { runCatching { AppGridSheet.show(this) } }
+        }
 
         // Message gate: the card, and the only two decisions that exist
         binding.sendApproveButton.setOnClickListener { approveSend() }
@@ -271,11 +318,9 @@ class ChatActivity : AppCompatActivity() {
         super.onResume()
         refreshModelStatus()
         refreshAccessibilityBanner()
+        // Entering the chat never starts recording: the mic only opens on a
+        // deliberate press, or when the background service already runs.
         handsFree = prefs.handsFreeEnabled
-        if (handsFree) VoiceService.start(this)
-        if (prefs.wakeWordEnabled && !handsFree && !listening && !VoiceService.running) {
-            startListening(wake = true)
-        }
         // Whatever the background service hears lands here while the chat is open
         VoiceBus.onUtterance = { text -> runOnUiThread { onServiceUtterance(text) } }
         VoiceBus.onPartial = { text ->
@@ -706,7 +751,13 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    private var lastMicPressAt = 0L
+
     private fun onMicClicked() {
+        // Two presses a fraction apart are one intention, not two
+        val now = System.currentTimeMillis()
+        if (now - lastMicPressAt < 800L) return
+        lastMicPressAt = now
         if (listening) {
             continuousDictation = false
             speechRecognizer?.stopListening()
@@ -854,6 +905,16 @@ class ChatActivity : AppCompatActivity() {
         }, 600)
     }
 
+    /** True when he asked to see the apps rather than for a spoken answer. */
+    private fun wantsAppGrid(text: String): Boolean {
+        val said = normalizeAr(text)
+        val phrases = listOf(
+            "افتح التطبيقات", "افتحلي التطبيقات", "قائمه التطبيقات", "كل التطبيقات",
+            "شبكه التطبيقات", "open apps", "app list", "show apps"
+        )
+        return phrases.any { said.contains(normalizeAr(it)) }
+    }
+
     private fun normalizeAr(input: String): String = input
         .replace(Regex("[\\u064B-\\u065F\\u0670\\u0640]"), "")
         .replace('أ', 'ا')
@@ -881,6 +942,18 @@ class ChatActivity : AppCompatActivity() {
     private var continuousDictation = false
 
     private fun handleUserText(text: String, isRetry: Boolean, fromVoice: Boolean = true) {
+        // "افتح التطبيقات" opens the grid, not a text list of package names
+        if (wantsAppGrid(text)) {
+            if (!isRetry) {
+                adapter.add(ChatMessage(text, isUser = true))
+                persistHistory()
+                scrollToBottom()
+            }
+            AppGridSheet.show(this)
+            addAiMessage("دي التطبيقات كلها. دوس على اللي عايزه.", speak = false)
+            return
+        }
+
         lastInputWasVoice = fromVoice
         if (!isRetry) {
             adapter.add(ChatMessage(text, isUser = true))
@@ -1412,6 +1485,7 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         SendGate.onPending = null
+        AppGridSheet.onOpen = null
         VoiceSession.stopSilenceWatch()
         VoiceSession.abandonFocus(this)
         if (prefs.voiceBluetooth) VoiceSession.routeToBluetooth(this, false)

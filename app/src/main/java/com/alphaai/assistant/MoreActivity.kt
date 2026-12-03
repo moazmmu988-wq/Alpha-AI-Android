@@ -22,6 +22,7 @@ class MoreActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMoreBinding
     private lateinit var prefs: Prefs
     private lateinit var modelManager: ModelManager
+    private val aiClient by lazy { AiClient(prefs) }
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -46,6 +47,7 @@ class MoreActivity : AppCompatActivity() {
 
         setupLocalAi()
         setupApi()
+        setupCloud()
         setupAssistant()
         setupVoice()
         setupBackground()
@@ -285,7 +287,109 @@ class MoreActivity : AppCompatActivity() {
             prefs.apiKey = binding.apiKeyInput.text?.toString().orEmpty()
             prefs.apiModel = binding.apiModelInput.text?.toString().orEmpty()
                 .ifBlank { Prefs.DEFAULT_MODEL }
+            // A saved key means he wants the cloud: phone-first off
+            prefs.preferLocal = false
+            binding.preferLocalSwitch.isChecked = false
+            refreshCloudStatus()
             Toast.makeText(this, getString(R.string.saved), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // ---------- Cloud provider (Gemini / OpenRouter / custom) ----------
+
+    private fun setupCloud() {
+        refreshCloudStatus()
+        binding.cloudGeminiButton.setOnClickListener { selectProvider(CloudProviders.GEMINI) }
+        binding.cloudOpenRouterButton.setOnClickListener {
+            selectProvider(CloudProviders.OPENROUTER)
+        }
+        binding.cloudCustomButton.setOnClickListener { selectProvider(CloudProviders.CUSTOM) }
+        binding.cloudKeyLinkButton.setOnClickListener {
+            val p = CloudProviders.byId(prefs.cloudProvider)
+            if (p.signupUrl.isBlank()) {
+                Toast.makeText(
+                    this,
+                    "المزوّد ده انت اللي بتجيب منه المفتاح - حطه تحت",
+                    Toast.LENGTH_LONG
+                ).show()
+            } else {
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(p.signupUrl)))
+                }
+            }
+        }
+        binding.cloudModelsButton.setOnClickListener { pickCloudModel() }
+        binding.cloudLocalOnlySwitch.isChecked = prefs.chatLocalOnly
+        binding.cloudLocalOnlySwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.chatLocalOnly = checked
+            refreshCloudStatus()
+        }
+    }
+
+    private fun selectProvider(id: String) {
+        prefs.cloudProvider = id
+        val p = CloudProviders.byId(id)
+        if (id != CloudProviders.CUSTOM) {
+            // Presets fill the URL and a working model, so nothing is typed by hand
+            prefs.apiBase = p.baseUrl
+            prefs.apiModel = p.fallbackModel
+            prefs.cloudModel = ""
+            binding.apiBaseInput.setText(p.baseUrl)
+            binding.apiModelInput.setText(p.fallbackModel)
+        }
+        // Choosing a cloud provider means "use it": the phone-first flag off
+        prefs.preferLocal = false
+        binding.preferLocalSwitch.isChecked = false
+        refreshCloudStatus()
+        Toast.makeText(this, "المزوّد: ${p.label}", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun refreshCloudStatus() {
+        val p = CloudProviders.byId(prefs.cloudProvider)
+        val keyState = if (prefs.apiKey.isBlank()) "مفيش مفتاح لسه" else "المفتاح متسجل ✅"
+        binding.cloudStatusText.text =
+            "${p.label} · ${prefs.effectiveCloudModel()} · $keyState"
+        binding.cloudPrivacyText.text = p.privacyNote
+        binding.cloudLocalOnlySwitch.isChecked = prefs.chatLocalOnly
+    }
+
+    /** The provider's own live model list - never a hardcoded guess. */
+    private fun pickCloudModel() {
+        if (prefs.apiKey.isBlank()) {
+            Toast.makeText(this, "حط المفتاح الأول عشان أجيب قائمة الموديلات", Toast.LENGTH_LONG)
+                .show()
+            return
+        }
+        lifecycleScope.launch {
+            binding.cloudModelsButton.isEnabled = false
+            binding.cloudModelsButton.text = "بيجيب القائمة…"
+            val models = aiClient.listModels()
+            binding.cloudModelsButton.isEnabled = true
+            binding.cloudModelsButton.text = "اختار الموديل"
+            val chatModels = models
+                .filterNot {
+                    it.contains("embed", true) || it.contains("whisper", true) ||
+                        it.contains("tts", true) || it.contains("image", true)
+                }
+                .sorted()
+            if (chatModels.isEmpty()) {
+                Toast.makeText(
+                    this@MoreActivity,
+                    "مش قادر أجيب القائمة من المزوّد. اكتب اسم الموديل في الخانة فوق.",
+                    Toast.LENGTH_LONG
+                ).show()
+                return@launch
+            }
+            val shown = chatModels.take(80).toTypedArray()
+            AlertDialog.Builder(this@MoreActivity)
+                .setTitle("اختار الموديل (${shown.size})")
+                .setItems(shown) { _, which ->
+                    prefs.cloudModel = shown[which]
+                    binding.apiModelInput.setText(shown[which])
+                    refreshCloudStatus()
+                }
+                .setNegativeButton("إلغاء", null)
+                .show()
         }
     }
 

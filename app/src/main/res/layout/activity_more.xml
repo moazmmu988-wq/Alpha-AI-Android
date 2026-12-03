@@ -762,6 +762,92 @@
                     android:layout_gravity="end"
                     android:layout_marginTop="8dp"
                     android:text="@string/save" />
+
+                <TextView
+                    android:id="@+id/cloudStatusText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:text="المزوّد الحالي" />
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+
+                    <Button
+                        android:id="@+id/cloudGeminiButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="4dp"
+                        android:textSize="11sp"
+                        android:text="Gemini مجاني" />
+
+                    <Button
+                        android:id="@+id/cloudOpenRouterButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp"
+                        android:layout_marginEnd="4dp"
+                        android:textSize="11sp"
+                        android:text="OpenRouter" />
+
+                    <Button
+                        android:id="@+id/cloudCustomButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp"
+                        android:textSize="11sp"
+                        android:text="مزوّد تاني" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:layout_marginTop="6dp">
+
+                    <Button
+                        android:id="@+id/cloudKeyLinkButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="4dp"
+                        android:textSize="11sp"
+                        android:text="اعمل مفتاح مجاني" />
+
+                    <Button
+                        android:id="@+id/cloudModelsButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="4dp"
+                        android:textSize="11sp"
+                        android:text="اختار الموديل" />
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/cloudPrivacyText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
+                    android:text="الخصوصية" />
+
+                <Switch
+                    android:id="@+id/cloudLocalOnlySwitch"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:textSize="13sp"
+                    android:text="خليها على الجهاز بس (مفيش حاجة تطلع من الموبايل)" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 

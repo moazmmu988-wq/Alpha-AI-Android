@@ -143,6 +143,16 @@ class ChatActivity : AppCompatActivity() {
             }
             sendTypedMessage()
         }
+        // Long-press send: this one message is answered on the phone only.
+        binding.sendButton.setOnLongClickListener {
+            if (prefs.hapticsEnabled) {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+            }
+            localOnlyNext = true
+            toast("الرسالة دي هتترد من على الجهاز بس 📱")
+            sendTypedMessage()
+            true
+        }
         // Send on the keyboard's Enter/Send key too
         binding.messageInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
@@ -279,7 +289,11 @@ class ChatActivity : AppCompatActivity() {
                 "short" -> "قصير"
                 "long" -> "مفصل"
                 else -> "عادي"
-            } else "Answer length: ${prefs.replyLength}"
+            } else "Answer length: ${prefs.replyLength}",
+            if (ar) (if (prefs.chatLocalOnly) "الشات ده على الجهاز بس: شغال 🔒"
+                else "الشات ده على الجهاز بس: مقفول 🔒")
+            else (if (prefs.chatLocalOnly) "This chat: on-device only 🔒"
+                else "This chat: cloud allowed 🔒")
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -320,6 +334,14 @@ class ChatActivity : AppCompatActivity() {
                                 "long" -> "مفصل"
                                 else -> "عادي"
                             } else "Answer length: ${prefs.replyLength}"
+                        )
+                    }
+                    16 -> {
+                        prefs.chatLocalOnly = !prefs.chatLocalOnly
+                        toast(
+                            if (prefs.chatLocalOnly)
+                                "الشات ده مش هيطلع من الموبايل خلاص 🔒 (اضغط تاني للعكس)"
+                            else "الشات ده رجع يستخدم السحابة لما تكون متاحة"
                         )
                     }
                     13 -> {
@@ -768,6 +790,9 @@ class ChatActivity : AppCompatActivity() {
 
     private var lastInputWasVoice = false
 
+    /** Set by long-pressing send: this one message never leaves the phone. */
+    private var localOnlyNext = false
+
     /** When on, the mic keeps listening and appending text until tapped off. */
     private var continuousDictation = false
 
@@ -796,12 +821,22 @@ class ChatActivity : AppCompatActivity() {
         }
 
         val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        // Never fall through to the cloud-key message while a model is on the
-        // phone: no key at all means the on-device model is the only option.
-        if (model != null && (prefs.preferLocal || prefs.apiKey.isBlank())) {
-            chatLocally(text, model)
-        } else {
-            chatWithApi()
+        // Three tiers: this message/chat pinned to the phone, then cloud,
+        // then the phone model again when the cloud refuses or is offline.
+        val pinned = localOnlyNext || prefs.chatLocalOnly
+        localOnlyNext = false
+        when {
+            pinned -> if (model != null) {
+                chatLocally(text, model)
+            } else {
+                addAiMessage(
+                    "مفيش موديل على الجهاز، وانت قافل السحابة. نزّل موديل من تاب Models."
+                )
+            }
+            model != null && prefs.preferLocal -> chatLocally(text, model)
+            prefs.apiKey.isNotBlank() -> chatCloud(text, model)
+            model != null -> chatLocally(text, model)
+            else -> chatCloud(text, null)
         }
     }
 
@@ -863,7 +898,7 @@ class ChatActivity : AppCompatActivity() {
                     if (reply.tokensPerSecond > 0f)
                         "\n\n⚡ ${String.format(java.util.Locale.US, "%.1f", reply.tokensPerSecond)} tok/s"
                     else ""
-                addAiMessageRevealed(spoken + speedNote)
+                addAiMessageRevealed(spoken + speedNote, source = "📱 على الجهاز")
                 speak(spoken)
                 buildFollowups(spoken)
                 if (AlphaEngine.lastBatterySaver) {
@@ -907,36 +942,79 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
-    private fun chatWithApi() {
-        // Safety net: with no API key and a model on disk, answer on-device
-        // instead of showing the "paste your key" message.
-        if (prefs.apiKey.isBlank()) {
-            val local = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-            val pending = lastUserText
-            if (local != null && !pending.isNullOrBlank()) {
-                prefs.preferLocal = true
-                chatLocally(pending, local)
-                return
-            }
-        }
+    /**
+     * Cloud first, phone second. Every cloud failure is typed, so a 429, a bad
+     * key or a dead network falls back to the on-device model instead of being
+     * printed as if the assistant had answered.
+     */
+    private fun chatCloud(text: String, fallback: ModelCatalog.LocalModel?) {
+        lastUserText = text
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
-        val history = adapter.asTurns()
+        val history = adapter.asTurns().dropLast(1)
         lifecycleScope.launch {
             startThinkingUi()
-            val reply = aiClient.chat(history, AlphaEngine.buildSystemPrompt(persona, prefs))
+            val res = aiClient.chatDetailed(history, AlphaEngine.buildSystemPrompt(persona, prefs))
             stopThinkingUi()
             adapter.removeLastIfTyping()
-            val (rawSpoken, actions) = AlphaEngine.parseActions(reply)
-            val spoken = AlphaEngine.sanitizeReply(rawSpoken, persona.displayName)
-            addAiMessageRevealed(spoken.ifBlank { "اتنفذ ✅" })
-            speak(spoken)
-            buildFollowups(spoken)
-            if (actions.isNotEmpty()) {
-                confirmThenExecute(actions)
+            when (res) {
+                is AiClient.Result.Ok -> {
+                    val (rawSpoken, actions) = AlphaEngine.parseActions(res.text)
+                    val spoken = AlphaEngine.sanitizeReply(rawSpoken, persona.displayName)
+                    addAiMessageRevealed(
+                        spoken.ifBlank { "اتنفذ ✅" },
+                        source = "☁️ ${res.provider}"
+                    )
+                    speak(spoken)
+                    buildFollowups(spoken)
+                    if (actions.isNotEmpty()) confirmThenExecute(actions)
+                    persistHistory()
+                    scrollToBottom()
+                }
+                is AiClient.Result.NoKey -> {
+                    addAiMessage(
+                        "مفيش مفتاح ${res.provider} متسجل.\n" +
+                            "اعمل واحد مجاني من: ${res.signupUrl}\n" +
+                            "وبعدين الصقه في تاب More > المزوّد. المفتاح بيتشفر على الجهاز " +
+                            "ومش بيتبعت لأي حد."
+                    )
+                    if (fallback != null) {
+                        addAiMessage("هرد عليك من الجهاز دلوقتي 📱")
+                        chatLocally(text, fallback)
+                    }
+                }
+                is AiClient.Result.BadKey -> {
+                    addAiMessage(
+                        "${res.detail}\n" +
+                            "الرد ده مش من الموديل - دي مشكلة في المفتاح. " +
+                            "هرد عليك من الجهاز دلوقتي 📱"
+                    )
+                    if (fallback != null) chatLocally(text, fallback)
+                }
+                is AiClient.Result.RateLimited -> {
+                    val wait = res.retryAfterSec?.let { " (استنى $it ثانية)" } ?: ""
+                    addAiMessage(
+                        "حد الطلبات المجانية على ${res.provider} خلص دلوقتي$wait. " +
+                            "مش هيفضل كده - بيرجع بعد شوية أو بكرة."
+                    )
+                    if (fallback != null) {
+                        addAiMessage("هرد عليك من الجهاز دلوقتي 📱")
+                        chatLocally(text, fallback)
+                    }
+                }
+                is AiClient.Result.Failed -> {
+                    if (fallback != null) {
+                        addAiMessage("السحابة مش راضية ترد (${res.detail}) - هرد من الجهاز 📱")
+                        chatLocally(text, fallback)
+                    } else {
+                        addAiMessage(
+                            "مش قادر أوصل للسحابة (${res.detail}) ومفيش موديل على الجهاز.\n" +
+                                "اتأكد من النت، أو نزّل موديل من تاب Models."
+                        )
+                    }
+                }
             }
             persistHistory()
-            scrollToBottom()
         }
     }
 
@@ -1214,14 +1292,19 @@ class ChatActivity : AppCompatActivity() {
     }
 
     /** Adds an AI reply with the typewriter reveal, then persists history. */
-    private fun addAiMessageRevealed(text: String) {
-        adapter.addRevealed(ChatMessage(text, isUser = false))
+    private fun addAiMessageRevealed(text: String, source: String? = null) {
+        adapter.addRevealed(ChatMessage(text, isUser = false, source = source))
         scrollToBottom()
         persistHistory() // full text is stored immediately - display only lags
     }
 
-    private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {
-        adapter.add(ChatMessage(text, isUser = false, isTyping = typing))
+    private fun addAiMessage(
+        text: String,
+        typing: Boolean = false,
+        speak: Boolean = false,
+        source: String? = null
+    ) {
+        adapter.add(ChatMessage(text, isUser = false, isTyping = typing, source = source))
         scrollToBottom()
         if (!typing) persistHistory()
         if (speak) speak(text)
@@ -1233,7 +1316,10 @@ class ChatActivity : AppCompatActivity() {
         try {
             val arr = JSONArray()
             adapter.snapshot().takeLast(100).forEach { msg ->
-                arr.put(JSONObject().put("u", msg.isUser).put("t", msg.text))
+                arr.put(
+                    JSONObject().put("u", msg.isUser).put("t", msg.text)
+                        .put("s", msg.source ?: "")
+                )
             }
             prefs.saveChatHistory(persona.name, arr.toString())
         } catch (e: Exception) {
@@ -1256,7 +1342,12 @@ class ChatActivity : AppCompatActivity() {
             val items = mutableListOf<ChatMessage>()
             for (i in 0 until arr.length()) {
                 val o = arr.getJSONObject(i)
-                items.add(ChatMessage(o.getString("t"), o.getBoolean("u")))
+                items.add(
+                    ChatMessage(
+                        o.getString("t"), o.getBoolean("u"),
+                        source = o.optString("s", "").ifBlank { null }
+                    )
+                )
             }
             adapter.restore(items)
         } catch (e: Exception) {

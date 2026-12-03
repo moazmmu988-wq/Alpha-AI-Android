@@ -110,6 +110,7 @@ class DiagnosticsActivity : AppCompatActivity() {
             val model = modelCheck()
             add(model)
             add(networkCheck())
+            add(cloudCheck())
             // The heavy one last: it loads the model and generates tokens.
             if (model.status == PASS || model.status == WARN) add(inferenceCheck())
             finishAudit()
@@ -462,6 +463,57 @@ class DiagnosticsActivity : AppCompatActivity() {
             "مفيش اتصال دلوقتي - الرد المحلي شغال عادي، لكن التحميل " +
                 "والـAPI والتحديثات لأ."
         )
+    }
+
+    /**
+     * A real request to the configured cloud provider: the only way to know
+     * the key, the model name and the quota all still work.
+     */
+    private suspend fun cloudCheck(): Check = withContext(Dispatchers.IO) {
+        val provider = CloudProviders.byId(prefs.cloudProvider)
+        if (prefs.apiKey.isBlank()) {
+            return@withContext Check(
+                "السحابة (${provider.label})", WARN,
+                "مفيش مفتاح متسجل. اعمل واحد مجاني من ${provider.signupUrl} " +
+                    "وحطه في تاب More > المزوّد. الرد دلوقتي من على الجهاز بس.",
+                "افتح More"
+            ) { startActivity(Intent(this@DiagnosticsActivity, MoreActivity::class.java)) }
+        }
+        if (prefs.chatLocalOnly) {
+            return@withContext Check(
+                "السحابة (${provider.label})", WARN,
+                "المفتاح متسجل بس انت قافل السحابة (\"خليها على الجهاز بس\"). " +
+                    "كل الردود من الموبايل.",
+                "افتح More"
+            ) { startActivity(Intent(this@DiagnosticsActivity, MoreActivity::class.java)) }
+        }
+        val started = System.currentTimeMillis()
+        val res = withTimeoutOrNull(45_000) {
+            AiClient(prefs).chatDetailed(
+                emptyList(), "Reply with the single word: OK"
+            )
+        }
+        val secs = (System.currentTimeMillis() - started) / 1000
+        when (res) {
+            null -> Check("السحابة (${provider.label})", FAIL, "مردش في 45 ثانية.")
+            is AiClient.Result.Ok -> Check(
+                "السحابة (${provider.label})", PASS,
+                "شغالة · ${prefs.effectiveCloudModel()} · رد في ${secs}ث ✅"
+            )
+            is AiClient.Result.NoKey -> Check("السحابة (${provider.label})", WARN, "مفيش مفتاح")
+            is AiClient.Result.BadKey -> Check(
+                "السحابة (${provider.label})", FAIL,
+                "${res.detail} - الرد هيرجع من على الجهاز لحد ما تحط مفتاح صح."
+            )
+            is AiClient.Result.RateLimited -> Check(
+                "السحابة (${provider.label})", WARN,
+                "حد الطلبات المجانية خلص دلوقتي. بيرجع بعد شوية، والرد من الجهاز في الوقت ده."
+            )
+            is AiClient.Result.Failed -> Check(
+                "السحابة (${provider.label})", FAIL,
+                "الطلب فشل: ${res.detail}"
+            )
+        }
     }
 
     private suspend fun inferenceCheck(): Check = withContext(Dispatchers.IO) {

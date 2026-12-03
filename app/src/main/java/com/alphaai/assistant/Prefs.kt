@@ -51,6 +51,33 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_API_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
         set(value) = sp.edit().putString(KEY_API_MODEL, value.trim()).apply()
 
+    /** gemini | openrouter | custom - all through the same OpenAI-shape client. */
+    var cloudProvider: String
+        get() = sp.getString(KEY_CLOUD_PROVIDER, CloudProviders.GEMINI)
+            ?: CloudProviders.GEMINI
+        set(value) = sp.edit().putString(KEY_CLOUD_PROVIDER, value).apply()
+
+    /** Model picked from the provider's live list; empty means its default. */
+    var cloudModel: String
+        get() = sp.getString(KEY_CLOUD_MODEL, "") ?: ""
+        set(value) = sp.edit().putString(KEY_CLOUD_MODEL, value.trim()).apply()
+
+    /**
+     * "خليها على الجهاز بس" for the whole chat: nothing leaves the phone even
+     * when a cloud key is set.
+     */
+    var chatLocalOnly: Boolean
+        get() = sp.getBoolean(KEY_CHAT_LOCAL_ONLY, false)
+        set(value) = sp.edit().putBoolean(KEY_CHAT_LOCAL_ONLY, value).apply()
+
+    /** The model string the cloud request actually sends. */
+    fun effectiveCloudModel(): String {
+        val p = CloudProviders.byId(cloudProvider)
+        if (cloudModel.isNotBlank()) return cloudModel
+        if (p.fallbackModel.isNotBlank()) return p.fallbackModel
+        return apiModel
+    }
+
     var ttsEnabled: Boolean
         get() = sp.getBoolean(KEY_TTS, true)
         set(value) = sp.edit().putBoolean(KEY_TTS, value).apply()
@@ -497,6 +524,9 @@ class Prefs(context: Context) {
         private const val KEY_TOTAL_TOKSEC = "total_toksec"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
         private const val KEY_MEMORIES = "user_memories"
+        private const val KEY_CLOUD_PROVIDER = "cloud_provider"
+        private const val KEY_CLOUD_MODEL = "cloud_model"
+        private const val KEY_CHAT_LOCAL_ONLY = "chat_local_only"
         private const val KEY_FAVORITES = "favorite_messages"
         private const val KEY_SELECTED_VOICE = "selected_voice_name"
         private const val KEY_UPDATE_CHECK_DAY = "update_check_day"

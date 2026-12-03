@@ -120,7 +120,9 @@ data class ChatMessage(
     val text: String,
     val isUser: Boolean,
     val isTyping: Boolean = false,
-    val time: Long = System.currentTimeMillis()
+    val time: Long = System.currentTimeMillis(),
+    /** Who answered: "☁️ Gemini" or "📱 على الجهاز". Null for user messages. */
+    val source: String? = null
 )
 
 class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
@@ -333,8 +335,10 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
         if (message.isTyping) {
             timeView.text = ""
         } else {
-            timeView.text = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+            val clock = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
                 .format(java.util.Date(message.time))
+            timeView.text = if (message.source.isNullOrBlank()) clock
+            else "$clock · ${message.source}"
         }
     }
 

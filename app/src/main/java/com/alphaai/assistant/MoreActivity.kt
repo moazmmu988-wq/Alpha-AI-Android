@@ -500,6 +500,7 @@ class MoreActivity : AppCompatActivity() {
 
     private fun setupStorage() {
         refreshStorageText()
+        binding.backupSettingsButton.setOnClickListener { backupSettings() }
         binding.deleteAllModelsButton.setOnClickListener {
             val used = modelManager.storageUsedBytes()
             AlertDialog.Builder(this)
@@ -524,6 +525,41 @@ class MoreActivity : AppCompatActivity() {
                 }
                 .setNegativeButton("Cancel", null)
                 .show()
+        }
+    }
+
+    /**
+     * Dumps all settings to a readable JSON file in Downloads. The API key is
+     * deliberately excluded so a shared backup never leaks credentials.
+     */
+    private fun backupSettings() {
+        runCatching {
+            val prefsMap = getSharedPreferences("alpha_ai_prefs", MODE_PRIVATE).all
+            val json = org.json.JSONObject()
+            prefsMap.forEach { (k, v) ->
+                if (!k.contains("api_key", ignoreCase = true)) json.put(k, v?.toString() ?: "")
+            }
+            val payload = org.json.JSONObject().apply {
+                put("app", "Alpha AI")
+                put("version", appVersion())
+                put("exported_at", java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                    .format(java.util.Date()))
+                put("settings", json)
+            }.toString(2)
+            val name = "AlphaAI-settings-" +
+                java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                    .format(java.util.Date()) + ".json"
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "application/json")
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+            ) ?: error("no uri")
+            contentResolver.openOutputStream(uri)?.use { it.write(payload.toByteArray(Charsets.UTF_8)) }
+            Toast.makeText(this, "Backed up to Downloads: $name", Toast.LENGTH_LONG).show()
+        }.onFailure {
+            Toast.makeText(this, "Backup failed: ${it.message}", Toast.LENGTH_LONG).show()
         }
     }
 

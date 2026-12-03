@@ -256,7 +256,8 @@ class ChatActivity : AppCompatActivity() {
             else (if (prefs.autoScroll) "Auto-scroll: on" else "Auto-scroll: off"),
             if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%",
             if (ar) "قوالب سريعة ✍️" else "Quick templates ✍️",
-            if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️"
+            if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️",
+            if (ar) "تبديل الموديل 🔄" else "Switch model 🔄"
         )
         androidx.appcompat.app.AlertDialog.Builder(this)
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
@@ -284,6 +285,7 @@ class ChatActivity : AppCompatActivity() {
                     7 -> prefs.autoScroll = !prefs.autoScroll
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
+                    11 -> showModelSwitcher()
                     8 -> {
                         // Cycle 100% → 115% → 130% → 85% → 100%
                         val next = when {
@@ -705,7 +707,9 @@ class ChatActivity : AppCompatActivity() {
         }
 
         val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
-        if (prefs.preferLocal && model != null) {
+        // Never fall through to the cloud-key message while a model is on the
+        // phone: no key at all means the on-device model is the only option.
+        if (model != null && (prefs.preferLocal || prefs.apiKey.isBlank())) {
             chatLocally(text, model)
         } else {
             chatWithApi()
@@ -807,6 +811,17 @@ class ChatActivity : AppCompatActivity() {
     }
 
     private fun chatWithApi() {
+        // Safety net: with no API key and a model on disk, answer on-device
+        // instead of showing the "paste your key" message.
+        if (prefs.apiKey.isBlank()) {
+            val local = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
+            val pending = lastUserText
+            if (local != null && !pending.isNullOrBlank()) {
+                prefs.preferLocal = true
+                chatLocally(pending, local)
+                return
+            }
+        }
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns()
@@ -920,6 +935,51 @@ class ChatActivity : AppCompatActivity() {
     }
 
     /** All starred messages across characters. */
+    /** Swap the active on-device model (or go back to the cloud) in one tap. */
+    private fun showModelSwitcher() {
+        val ar = isArabicUi()
+        val downloaded = ModelCatalog.MODELS.filter { modelManager.isDownloaded(it.id) }
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        if (downloaded.isEmpty()) {
+            labels.add(if (ar) "مفيش موديل محمّل - افتح تاب Models" else "No model downloaded - open Models")
+            actions.add {
+                startActivity(Intent(this, ModelsActivity::class.java))
+            }
+        } else {
+            downloaded.forEach { model ->
+                val active = prefs.activeModelId == model.id
+                labels.add(
+                    (if (active) "✅ " else "") + model.displayName +
+                        " · " + model.ramLabel + " · " + model.quant
+                )
+                actions.add {
+                    prefs.activeModelId = model.id
+                    refreshModelStatus()
+                    toast(
+                        if (ar) "بقى شغال على ${model.displayName}" else "Now using ${model.displayName}"
+                    )
+                }
+            }
+            labels.add(if (ar) "☁️ استخدم الـ Cloud API بدل المحلي" else "☁️ Use the cloud API instead")
+            actions.add {
+                prefs.preferLocal = false
+                refreshModelStatus()
+                toast(if (ar) "هيرد من الـ cloud" else "Replies come from the cloud")
+            }
+            labels.add(if (ar) "🏠 ارجع للمحلي" else "🏠 Back to on-device")
+            actions.add {
+                prefs.preferLocal = true
+                refreshModelStatus()
+                toast(if (ar) "هيرد من الموديل المحلي" else "Replies come from the device")
+            }
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (ar) "الموديل الشغال" else "Active model")
+            .setItems(labels.toTypedArray()) { _, which -> actions[which].invoke() }
+            .show()
+    }
+
     /** Ready-made prompts - fills the input so he can tweak before sending. */
     private fun showQuickTemplates() {
         val ar = isArabicUi()

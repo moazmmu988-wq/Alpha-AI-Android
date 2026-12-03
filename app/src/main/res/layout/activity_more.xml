@@ -1098,6 +1098,13 @@
                         android:text="Clear chats" />
                 </LinearLayout>
 
+                <Button
+                    android:id="@+id/backupSettingsButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:text="Back up settings (JSON to Downloads)" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

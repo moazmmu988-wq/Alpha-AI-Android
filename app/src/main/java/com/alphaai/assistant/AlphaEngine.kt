@@ -62,8 +62,54 @@ object AlphaEngine {
             "Only use a tag when the user clearly wants the action. Keep the rest " +
             "of your reply short and natural."
 
+    /**
+     * True for models under 1 GB (0.5B/1.5B quantized): they cannot follow a
+     * long English system prompt, so they get a short Arabic-first one.
+     */
+    private fun isTinyModel(model: ModelCatalog.LocalModel): Boolean =
+        model.totalBytes <= 1_000_000_000L
+
+    /** Short action guide for tiny models - one line, no prose. */
+    private const val COMPACT_ACTION_GUIDE =
+        "\n\nللتحكم في الموبايل حط تاج لوحده في سطر: [[open:اسم التطبيق]] " +
+            "[[call:اسم]] [[alarm:HH:MM]] [[timer:دقايق]] [[search:كلمة]] [[flashlight:on]]"
+
+    /**
+     * A tiny model needs rules, not an essay: identity + language lock +
+     * worked examples + the action tags. Everything else confuses it.
+     */
+    private fun compactSystemPrompt(persona: Persona, prefs: Prefs): String {
+        val memories = prefs.memories().take(6)
+        return buildString {
+            append("انت ").append(persona.displayName).append("، مساعد ذكي جوه تطبيق Alpha AI. ")
+            append(persona.role).append(".\n")
+            append("قواعد صارمة:\n")
+            append("1) اتكلم بالعامية المصرية بس. ممنوع ترد بالإنجليزي لو المستخدم كتب عربي.\n")
+            append("2) لو المستخدم كتب إنجليزي رد إنجليزي.\n")
+            append("3) ردودك قصيرة: سطر لثلاث سطور، من غير مقدمات ولا اعتذار.\n")
+            append("4) متقولش إنك مش عارف ترد - جاوب على اللي اتسأل.\n")
+            append("أمثلة:\n")
+            append("المستخدم: اهلا\nانت: أهلاً بيك! عامل ايه النهاردة؟\n")
+            append("المستخدم: عامل ايه\nانت: تمام الحمد لله 😄 وانت عامل ايه؟\n")
+            append("المستخدم: اعمل ايه\nانت: قولي عايز تعمل ايه بالظبط وأنا أساعدك.\n")
+            if (memories.isNotEmpty()) {
+                append("حاجات المستخدم طلب تفتكرها: ")
+                append(memories.joinToString("، "))
+                append('\n')
+            }
+            append(COMPACT_ACTION_GUIDE)
+        }
+    }
+
     /** Persona prompt + memories + the user's extra instructions + action guide. */
-    fun buildSystemPrompt(persona: Persona, prefs: Prefs): String {
+    fun buildSystemPrompt(
+        persona: Persona,
+        prefs: Prefs,
+        compact: Boolean = false
+    ): String {
+        if (compact && prefs.promptOverride(persona.name).isBlank()) {
+            return compactSystemPrompt(persona, prefs)
+        }
         val extra = prefs.extraPrompt(persona.name).trim()
         val memories = prefs.memories()
         val override = prefs.promptOverride(persona.name)
@@ -110,13 +156,20 @@ object AlphaEngine {
         val safe = if (forced) model else chooseSafeModel(context, modelManager, model)
             ?: throw TooHeavyException(tooHeavyMessage(context, modelManager, model))
         if (!forced) checkMemory(context, safe, effectiveContextSize(safe, prefs, context))
-        val prompt = buildPrompt(history, userText, prefs.historyTurns)
-        val system = buildSystemPrompt(persona, prefs)
+        // Tiny models: short prompt, short history, short answers. Re-processing
+        // a 3000-character prompt every turn is the main speed killer on a 0.5B.
+        val tiny = isTinyModel(safe)
+        val prompt = buildPrompt(
+            history, userText, prefs.historyTurns,
+            charBudget = if (tiny) 700 else 3000
+        )
+        val system = buildSystemPrompt(persona, prefs, compact = tiny)
         // NOTE: no hard timeout here on purpose - cancelling the coroutine
         // would not stop the native llama.cpp call, and releasing the model
         // while it decodes is a use-after-free. The watchdog in background
         // mode and the user's ability to leave the chat cover hangs.
-        val raw = runWithRetry(modelManager, safe, prompt, system, prefs)
+        val maxTokens = if (tiny) prefs.genMaxTokens.coerceAtMost(256) else prefs.genMaxTokens
+        val raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
         val (spoken, actions) = parseActions(raw)
         // Session stats
         prefs.totalRepliesGenerated = prefs.totalRepliesGenerated + 1
@@ -213,15 +266,30 @@ object AlphaEngine {
 
     private const val SAFETY_MARGIN: Long = 350L * 1024 * 1024
 
-    private fun buildPrompt(history: List<AiClient.ChatTurn>, userText: String, historyTurns: Int = 6): String =
-        buildString {
-            history.takeLast(historyTurns).forEach { turn ->
+    private fun buildPrompt(
+        history: List<AiClient.ChatTurn>,
+        userText: String,
+        historyTurns: Int = 6,
+        charBudget: Int = 3000
+    ): String {
+        // Newest turns win; the oldest are dropped once the budget is spent.
+        val kept = mutableListOf<AiClient.ChatTurn>()
+        var used = 0
+        for (turn in history.takeLast(historyTurns).asReversed()) {
+            val cost = turn.content.length + 12
+            if (used + cost > charBudget) break
+            used += cost
+            kept.add(turn)
+        }
+        return buildString {
+            kept.asReversed().forEach { turn ->
                 append(if (turn.role == "user") "User: " else "Assistant: ")
                 append(turn.content)
                 append('\n')
             }
             append("User: ").append(userText.trim())
         }
+    }
 
     private fun checkMemory(context: Context, model: ModelCatalog.LocalModel, ctxSize: Int) {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
@@ -238,7 +306,8 @@ object AlphaEngine {
         model: ModelCatalog.LocalModel,
         prompt: String,
         system: String,
-        prefs: Prefs
+        prefs: Prefs,
+        maxTokens: Int = prefs.genMaxTokens
     ): String {
         val path = modelManager.modelFile(model.id).absolutePath
         var attempt = 0
@@ -264,7 +333,7 @@ object AlphaEngine {
                     model = llm,
                     prompt = prompt,
                     systemPrompt = system,
-                    maxTokens = prefs.genMaxTokens
+                    maxTokens = maxTokens
                 )
                 lastTokensPerSecond = result.tokensPerSecond
                 lastError = null
@@ -332,11 +401,31 @@ object AlphaEngine {
         pct in 1..14 && !charging
     }.getOrDefault(false)
 
-    /** Auto = half the CPU cores (stable range 2-6); manual = the slider. */
+    /**
+     * Auto threads = the number of FAST cores, not half of all cores. A modern
+     * 8-core phone has little cores that drag the whole matrix multiply down,
+     * so llama.cpp should run on the big cluster only (2-6 threads).
+     */
     private fun effectiveThreads(prefs: Prefs): Int =
-        if (prefs.autoThreads) {
-            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
-        } else prefs.genThreads
+        if (prefs.autoThreads) fastCoreCount() else prefs.genThreads
+
+    /** Counts cores whose max frequency is within 80% of the fastest one. */
+    private fun fastCoreCount(): Int {
+        val fast = runCatching {
+            val dir = java.io.File("/sys/devices/system/cpu")
+            val freqs = (dir.listFiles() ?: return@runCatching 0)
+                .filter { it.name.matches(Regex("cpu[0-9]+")) }
+                .mapNotNull { cpu ->
+                    val f = java.io.File(cpu, "cpufreq/cpuinfo_max_freq")
+                    if (f.exists()) f.readText().trim().toLongOrNull() else null
+                }
+            if (freqs.isEmpty()) return@runCatching 0
+            val max = freqs.max()
+            freqs.count { it >= max * 0.8 }
+        }.getOrDefault(0)
+        return if (fast in 1..8) fast.coerceIn(2, 6)
+        else (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
+    }
 
     /**
      * Auto mode lowers the context when free RAM is tight: picks the largest

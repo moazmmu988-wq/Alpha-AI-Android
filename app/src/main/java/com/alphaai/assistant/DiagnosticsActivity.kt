@@ -135,7 +135,7 @@ class DiagnosticsActivity : AppCompatActivity() {
             INFO,
             "Alpha AI $version · ${Build.MANUFACTURER} ${Build.MODEL} · " +
                 "أندرويد ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n" +
-                "النموذج الشغال: ${model?.displayName ?: "مفيش"}"
+                "المحرك: سحابي"
         )
     }
 

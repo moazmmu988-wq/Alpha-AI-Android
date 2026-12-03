@@ -135,6 +135,10 @@ object AlphaEngine {
         return lines.joinToString("\n").trim()
     }
 
+    /** [[verb:arg]] or [[verb]] anywhere in a model reply. */
+    private val ACTION_PATTERN =
+        Regex("""\[\[([a-z_]+)(?::([^\]]*))?\]\]""", RegexOption.IGNORE_CASE)
+
     /** Splits a raw model reply into speakable text and phone actions. */
     fun parseActions(raw: String): Pair<String, List<Action>> {
         val actions = mutableListOf<Action>()

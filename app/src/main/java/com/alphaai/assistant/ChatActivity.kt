@@ -217,10 +217,6 @@ class ChatActivity : AppCompatActivity() {
         if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
         }
-
-        binding.messageInput.postDelayed({ maybeOfferModelDownload() }, 600)
-        binding.messageInput.postDelayed({ maybeSuggestBiggerModel() }, 1800)
-        observeDownloads()
     }
 
     override fun onResume() {
@@ -298,7 +294,7 @@ class ChatActivity : AppCompatActivity() {
                     7 -> prefs.autoScroll = !prefs.autoScroll
                     9 -> showQuickTemplates()
                     10 -> showVoiceCommandsHelp()
-                    11 -> showModelSwitcher()
+                    11 -> startActivity(Intent(this, CloudSetupActivity::class.java))
                     15 -> {
                         prefs.replyLength = when (prefs.replyLength) {
                             "short" -> "normal"

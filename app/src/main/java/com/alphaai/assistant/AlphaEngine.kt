@@ -62,11 +62,17 @@ object AlphaEngine {
             "Only use a tag when the user clearly wants the action. Keep the rest " +
             "of your reply short and natural."
 
-    /** Persona prompt + the user's custom extra instructions + action guide. */
+    /** Persona prompt + memories + the user's extra instructions + action guide. */
     fun buildSystemPrompt(persona: Persona, prefs: Prefs): String {
         val extra = prefs.extraPrompt(persona.name).trim()
+        val memories = prefs.memories()
         return buildString {
             append(persona.systemPrompt)
+            if (memories.isNotEmpty()) {
+                append("\n\nThings the user asked you to remember (use them naturally, ")
+                append("never recite the list):\n")
+                memories.take(30).forEach { append("- ").append(it).append('\n') }
+            }
             if (extra.isNotEmpty()) {
                 append("\n\nExtra instructions from the user (follow them without ")
                 append("changing who you are): ").append(extra)

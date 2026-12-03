@@ -217,6 +217,50 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_PENDING_DESTRUCTIVE, "") ?: ""
         set(value) = sp.edit().putString(KEY_PENDING_DESTRUCTIVE, value).apply()
 
+    /** Manually picked Android TTS voice name (empty = auto best quality). */
+    var selectedVoiceName: String
+        get() = sp.getString(KEY_SELECTED_VOICE, "") ?: ""
+        set(value) = sp.edit().putString(KEY_SELECTED_VOICE, value).apply()
+
+    // ---- favorite messages ----
+
+    /** Starred messages: "persona|isUser|text" lines, newest last, max 100. */
+    fun favorites(): List<String> =
+        (sp.getString(KEY_FAVORITES, "") ?: "")
+            .split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun addFavorite(personaName: String, isUser: Boolean, text: String) {
+        val entry = personaName + "|" + (if (isUser) "u" else "a") + "|" + text
+        val list = (favorites() + entry).takeLast(100)
+        sp.edit().putString(KEY_FAVORITES, list.joinToString("\n")).apply()
+    }
+
+    fun clearFavorites() = sp.edit().remove(KEY_FAVORITES).apply()
+
+    // ---- on-device long-term memory ----
+
+    /** Facts the user asked Alpha to remember, one per line, local only. */
+    fun memories(): List<String> =
+        (sp.getString(KEY_MEMORIES, "") ?: "")
+            .split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+
+    fun addMemory(fact: String) {
+        val facts = memories().toMutableList()
+        if (facts.none { it.equals(fact, ignoreCase = true) }) facts.add(fact)
+        // Keep it bounded: newest 50 facts
+        sp.edit().putString(KEY_MEMORIES, facts.takeLast(50).joinToString("\n")).apply()
+    }
+
+    fun removeMemory(containing: String): Boolean {
+        val facts = memories()
+        val kept = facts.filter { !it.contains(containing, ignoreCase = true) }
+        val removed = kept.size != facts.size
+        if (removed) sp.edit().putString(KEY_MEMORIES, kept.joinToString("\n")).apply()
+        return removed
+    }
+
+    fun clearMemories() = sp.edit().remove(KEY_MEMORIES).apply()
+
     // ---- session stats ----
 
     var totalTokensGenerated: Long
@@ -325,6 +369,9 @@ class Prefs(context: Context) {
         private const val KEY_TOTAL_REPLIES = "total_replies_generated"
         private const val KEY_TOTAL_TOKSEC = "total_toksec"
         private const val KEY_ONBOARDING_DONE = "onboarding_done"
+        private const val KEY_MEMORIES = "user_memories"
+        private const val KEY_FAVORITES = "favorite_messages"
+        private const val KEY_SELECTED_VOICE = "selected_voice_name"
         private const val KEY_UPDATE_CHECK_DAY = "update_check_day"
         private const val KEY_PENDING_DESTRUCTIVE = "pending_destructive"
 

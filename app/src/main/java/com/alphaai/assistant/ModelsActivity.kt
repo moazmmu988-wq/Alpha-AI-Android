@@ -139,7 +139,10 @@ class ModelsActivity : AppCompatActivity() {
                 holder.badge.visibility = View.GONE
                 holder.activeButton.visibility = View.GONE
                 holder.description.text = when {
-                    running -> "Downloading HD voice…"
+                    running -> {
+                        val pct = (bus!!.bytesDone * 100 / maxOf(bus.bytesTotal, 1))
+                        "Downloading HD voice… $pct% ${bus.speedText} ${bus.etaText}".trim()
+                    }
                     downloaded -> "Downloaded ✓ Neural on-device voice for Arabic replies (used instead of Android voices)."
                     else -> "A natural neural voice that runs fully on-device - replaces the stock Android voice for Arabic."
                 }
@@ -167,7 +170,11 @@ class ModelsActivity : AppCompatActivity() {
                     modelManager.setModelBroken(model.id)
                 }
                 holder.description.text = when {
-                    running -> "Downloading… keeps going even if you leave this screen."
+                    running -> {
+                        val pct = (bus!!.bytesDone * 100 / maxOf(bus.bytesTotal, 1))
+                        "Downloading… $pct% ${bus.speedText} ${bus.etaText}".trim() +
+                            " · keeps going even if you leave this screen."
+                    }
                     downloaded && !healthy ->
                         "⚠️ File looks corrupt - tap Delete then Download again to repair it."
                     downloaded && isActive -> "Downloaded ✓ verified ✓ and ACTIVE - this model answers every character."

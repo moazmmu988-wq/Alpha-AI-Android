@@ -78,6 +78,7 @@ class OnboardingActivity : AppCompatActivity() {
             }
         }
 
+        binding.onboardingSkip.setOnClickListener { finishOnboarding() }
         binding.onboardingNextButton.setOnClickListener {
             when (page) {
                 0 -> showPage(1)

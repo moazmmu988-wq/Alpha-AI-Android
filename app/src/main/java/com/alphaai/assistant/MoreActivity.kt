@@ -310,6 +310,7 @@ class MoreActivity : AppCompatActivity() {
             prefs.voiceSpeed = v
             binding.voiceSpeedValue.text = "Voice speed: %.2fx".format(Locale.US, v)
         })
+        binding.voicePickerButton.setOnClickListener { showVoicePicker() }
         binding.voiceTestStacy.setOnClickListener { testVoice(Persona.STACY) }
         binding.voiceTestAlpha.setOnClickListener { testVoice(Persona.ALPHA) }
         binding.voiceTestNexus.setOnClickListener { testVoice(Persona.NEXUS) }
@@ -330,6 +331,40 @@ class MoreActivity : AppCompatActivity() {
                 Toast.makeText(this, "Downloading HD voice in the background…", Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    /** Lists the installed Android TTS voices for the current language. */
+    private fun showVoicePicker() {
+        VoiceManager.init(this)
+        // Voices may take a moment after init; read them on the next frame
+        binding.root.postDelayed({
+            val ar = prefs.voiceLanguage.startsWith("ar")
+            val lang = if (ar) "ar" else "en"
+            val voices = VoiceManager.installedVoices(lang)
+            if (voices.isEmpty()) {
+                Toast.makeText(
+                    this, "No offline voices found for $lang on this device",
+                    Toast.LENGTH_SHORT
+                ).show()
+                return@postDelayed
+            }
+            val names = arrayOf("Auto (best quality)") + voices.toTypedArray()
+            val current = prefs.selectedVoiceName
+            val checked = if (current.isEmpty()) 0 else names.indexOf(current).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Android voice (${if (ar) "عربي" else "English"})")
+                .setSingleChoiceItems(names, checked) { dialog, which ->
+                    prefs.selectedVoiceName = if (which == 0) "" else names[which]
+                    Toast.makeText(
+                        this,
+                        if (which == 0) "Auto voice" else "Voice: ${names[which]}",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                    dialog.dismiss()
+                }
+                .setNegativeButton("Cancel", null)
+                .show()
+        }, 300)
     }
 
     private fun testVoice(persona: Persona) {

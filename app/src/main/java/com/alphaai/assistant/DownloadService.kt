@@ -151,7 +151,10 @@ class DownloadService : Service() {
                         lastEtaText = " · ETA ${formatEta(remaining.toLong())}"
                     }
                     DownloadBus.publish(
-                        DownloadBus.State(targetId, label, done, totalBytes, DownloadBus.Status.RUNNING)
+                        DownloadBus.State(
+                            targetId, label, done, totalBytes, DownloadBus.Status.RUNNING,
+                            speedText = lastSpeedText.trim(), etaText = lastEtaText.trim()
+                        )
                     )
                     updateNotification(label, done, totalBytes, true)
                 }

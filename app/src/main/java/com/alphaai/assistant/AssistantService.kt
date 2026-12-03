@@ -158,6 +158,15 @@ class AssistantService : Service(), VoiceManager.Listener {
     private fun startListening() {
         if (!active || busy || VoiceManager.isSpeaking()) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) return
+        // Politeness: never open the mic over music or a video - the
+        // recognizer would transcribe the song and nobody can talk anyway.
+        runCatching {
+            val am = getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+            if (am.isMusicActive) {
+                scheduleRelisten(30_000)
+                return
+            }
+        }
         val rec = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
             recognizer = it
             it.setRecognitionListener(listener)

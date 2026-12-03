@@ -37,6 +37,10 @@ class CommandProcessor(private val context: Context) {
         val ar = isArabic(raw)
         val text = normalizeDigits(raw).lowercase(Locale.US)
 
+        // ---- on-device memory (works offline, before everything else) ----
+        val memResult = handleMemory(raw, text, ar)
+        if (memResult != null) return memResult
+
         return when {
             matches(text, "what time", "the time", "الساعه", "الساعة", "الوقت") ->
                 Result(true, tellTime(ar))
@@ -72,6 +76,36 @@ class CommandProcessor(private val context: Context) {
 
             matches(text, "battery", "البطارية", "الشحن", "بطاريتي") ->
                 Result(true, batteryStatus(ar))
+
+            matches(text, "brightness up", "raise brightness", "علي الإضاءة", "علّي الاضاءة", "زود الإضاءة", "زود الاضاءة", "علي الشاشة") ->
+                adjustBrightness(1, ar)
+
+            matches(text, "brightness down", "lower brightness", "وطي الإضاءة", "وطّي الاضاءة", "قلل الإضاءة", "قلل الاضاءة", "وطي الشاشة") ->
+                adjustBrightness(-1, ar)
+
+            matches(text, "open settings", "phone settings", "افتح الإعدادات", "افتح الاعدادات", "إعدادات الموبايل", "اعدادات الموبايل", "الإعدادات") ->
+                launchIntent(
+                    Intent(android.provider.Settings.ACTION_SETTINGS), ar,
+                    "فتحت الإعدادات ⚙️", "Opening settings ⚙️"
+                )
+
+            matches(text, "do not disturb", "dnd", "عدم الإزعاج", "الوضع الصامت الكامل", "وضع عدم الإزعاج") ->
+                launchIntent(
+                    Intent(android.provider.Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS), ar,
+                    "فتحت إعدادات عدم الإزعاج 🔕", "Opening Do Not Disturb settings 🔕"
+                )
+
+            matches(text, "hotspot", "هوت سبوت", "نقطة الاتصال") ->
+                launchIntent(
+                    Intent("android.settings.TETHER_SETTINGS"), ar,
+                    "فتحت إعدادات الهوت سبوت 📶", "Opening hotspot settings 📶"
+                )
+
+            matches(text, "airplane", "airplane mode", "وضع الطيران", "وضع الطيارة") ->
+                launchIntent(
+                    Intent(android.provider.Settings.ACTION_AIRPLANE_MODE_SETTINGS), ar,
+                    "فتحت وضع الطيران ✈️", "Opening airplane mode ✈️"
+                )
 
             matches(text, "free storage", "storage left", "المساحة الفاضية", "مساحة الموبايل", "مساحة التخزين") ->
                 Result(true, storageStatus(ar))
@@ -227,6 +261,109 @@ class CommandProcessor(private val context: Context) {
     // ---------- command handlers ----------
 
     // ---------- v5 command handlers ----------
+
+    // ---------- on-device long-term memory ----------
+
+    /**
+     * "افتكر ان اسمي معاذ" / "انسى اسمي" / "إيه اللي فاكره عني؟"
+     * Facts are stored locally and injected into the model's system prompt.
+     */
+    private fun handleMemory(raw: String, text: String, ar: Boolean): Result? {
+        val prefs = Prefs(context)
+        val lower = raw.trim()
+        val lowerCased = lower.lowercase(java.util.Locale.US)
+        fun after(prefixes: List<String>): String? {
+            for (p in prefixes) {
+                val idx = lowerCased.indexOf(p)
+                if (idx >= 0) return lower.substring(idx + p.length).trim()
+            }
+            return null
+        }
+
+        // List memories
+        if (matches(text, "ايه اللي فاكره عني", "إيه اللي فاكره عني", "فاكر ايه عني",
+                "what do you remember", "قولي ايه اللي عارفه عني")) {
+            val facts = prefs.memories()
+            return Result(
+                true, if (facts.isEmpty())
+                    if (ar) "لسه مفيش حاجة متسجلة. قولي \"افتكر ان...\" وهفكرها."
+                    else "Nothing saved yet. Say \"remember that...\""
+                else (if (ar) "ده اللي فاكره عنك:\n" else "Here is what I remember:\n") +
+                    facts.joinToString("\n") { "• $it" }
+            )
+        }
+
+        // Clear all
+        if (matches(text, "انسى كل حاجة", "امسح كل الذاكرة", "forget everything", "clear memory")) {
+            prefs.clearMemories()
+            return Result(true, if (ar) "نسيت كل حاجة متسجلة 🧹" else "All memories cleared 🧹")
+        }
+
+        // Forget one
+        after(listOf("انسى ان", "انسى إن", "انسى", "انسا", "forget that", "forget"))?.let { targetRaw ->
+            // only treat as a command when the phrase starts the sentence
+            if (!lower.startsWith("انسى") && !lower.startsWith("انسا") &&
+                !lower.lowercase(java.util.Locale.US).startsWith("forget")
+            ) return@let null
+            val target = targetRaw.trim()
+            if (target.isEmpty()) {
+                return Result(true, if (ar) "انسى إيه بالظبط؟" else "Forget what exactly?")
+            }
+            val removed = prefs.removeMemory(target)
+            return Result(
+                true, if (removed) if (ar) "نسيتها خلاص 👍" else "Forgotten 👍"
+                else if (ar) "مش لاقي حاجة متسجلة عن كده." else "I don't have anything saved about that."
+            )
+        }
+
+        // Remember
+        after(listOf("افتكر ان", "افتكر إن", "افتكري ان", "خلي بالك ان", "خلي بالك إن",
+            "remember that", "remember"))?.let { factRaw ->
+            val starts = lower.startsWith("افتكر") || lower.startsWith("خلي بالك") ||
+                lower.lowercase(java.util.Locale.US).startsWith("remember")
+            if (!starts) return@let null
+            val fact = factRaw.trim()
+            if (fact.isEmpty()) {
+                return Result(true, if (ar) "أفتكر إيه؟ قولها كاملة 😊" else "Remember what? Tell me the full fact 😊")
+            }
+            prefs.addMemory(fact)
+            return Result(
+                true, if (ar) "اتسجلت في ذاكرتي ✅ هفضل فاكرها حتى لو قفلت التطبيق."
+                else "Saved to my on-device memory ✅ I'll remember it across chats."
+            )
+        }
+        return null
+    }
+
+    /** Screen brightness up/down; asks for the write-settings grant once. */
+    private fun adjustBrightness(direction: Int, ar: Boolean): Result = runCatching {
+        if (!android.provider.Settings.System.canWrite(context)) {
+            val intent = Intent(
+                android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS,
+                android.net.Uri.parse("package:${context.packageName}")
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            return Result(
+                true, if (ar) "محتاج إذن تعديل الإعدادات مرة واحدة - فتحتلك الصفحة، فعله وقولي تاني."
+                else "I need the modify-settings permission once - the page is open, allow it and ask again."
+            )
+        }
+        val resolver = context.contentResolver
+        val current = android.provider.Settings.System.getInt(
+            resolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, 128
+        )
+        val next = (current + direction * 40).coerceIn(10, 255)
+        android.provider.Settings.System.putInt(
+            resolver, android.provider.Settings.System.SCREEN_BRIGHTNESS, next
+        )
+        Result(
+            true, if (direction > 0) {
+                if (ar) "عليت الإضاءة 🔆" else "Brightness up 🔆"
+            } else if (ar) "وطيت الإضاءة 🔅" else "Brightness down 🔅"
+        )
+    }.getOrElse {
+        Result(true, if (ar) "مقدرتش أظبط الإضاءة دلوقتي" else "Couldn't adjust brightness right now")
+    }
 
     private fun adjustVolume(direction: Int, ar: Boolean): Result = runCatching {
         val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager

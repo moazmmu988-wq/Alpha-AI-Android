@@ -164,4 +164,14 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:text="التالي" />
+
+    <TextView
+        android:id="@+id/onboardingSkip"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:padding="10dp"
+        android:text="تخطي · Skip"
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp" />
 </LinearLayout>

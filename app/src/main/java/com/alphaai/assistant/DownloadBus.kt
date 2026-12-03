@@ -17,6 +17,10 @@ object DownloadBus {
         val bytesTotal: Long,
         val status: Status,
         val error: String? = null,
+        /** Live "12.3 MB/s" text while running, empty otherwise. */
+        val speedText: String = "",
+        /** Live " · ETA 3m" text while running, empty otherwise. */
+        val etaText: String = "",
         /** When this state was published - lets collectors ignore stale replays. */
         val publishedAt: Long = System.currentTimeMillis()
     )

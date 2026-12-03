@@ -53,6 +53,10 @@ object VoiceManager {
     @Volatile
     var listener: Listener? = null
 
+    /** Set from Settings before speaking (manual Android-TTS voice pick). */
+    @Volatile
+    var manualVoiceName: String? = null
+
     fun init(context: Context) {
         if (tts == null) {
             tts = TextToSpeech(context.applicationContext) { status ->
@@ -99,6 +103,7 @@ object VoiceManager {
         val prefs = Prefs(context)
         val modelManager = ModelManager(context, prefs)
         val finalPitch = pitch * prefs.voicePitch
+        manualVoiceName = prefs.selectedVoiceName.ifBlank { null }
 
         if (arabic && prefs.neuralVoiceEnabled &&
             modelManager.isDownloaded(ModelCatalog.VOICE_ID) && !neuralFailed
@@ -323,11 +328,31 @@ object VoiceManager {
         engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "alpha_${System.nanoTime()}")
     }
 
+    /** Names of the offline voices installed for [language] (for Settings). */
+    fun installedVoices(language: String): List<String> {
+        val engine = tts ?: return emptyList()
+        if (!ttsReady) return emptyList()
+        return runCatching {
+            engine.voices
+                ?.filter {
+                    it.locale.language == language && !it.isNetworkConnectionRequired
+                }
+                ?.sortedByDescending { it.quality }
+                ?.map { it.name }
+                ?: emptyList()
+        }.getOrDefault(emptyList())
+    }
+
     /** Picks the highest-quality installed voice for [locale], local first. */
     private fun chooseBestVoice(engine: TextToSpeech, locale: Locale): Voice? {
         val candidates = engine.voices
             ?.filter { it.locale.language == locale.language && !it.isNetworkConnectionRequired }
             ?: return null
+        // A voice the user picked in Settings always wins
+        val manual = manualVoiceName
+        if (!manual.isNullOrEmpty()) {
+            candidates.firstOrNull { it.name == manual }?.let { return it }
+        }
         return candidates.maxWithOrNull(
             compareBy<Voice> { it.quality }
                 .thenBy { if (it.locale.country == locale.country) 1 else 0 }

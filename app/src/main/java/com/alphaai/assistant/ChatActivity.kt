@@ -101,6 +101,10 @@ class ChatActivity : AppCompatActivity() {
 
         adapter.fontScale = prefs.chatFontScale
         adapter.onRevealTick = { scrollToBottom() }
+        adapter.onStar = { msg ->
+            prefs.addFavorite(persona.name, msg.isUser, msg.text)
+            toast(if (isArabicUi()) "اتحفظت في المفضلة ⭐" else "Starred ⭐")
+        }
         adapter.onEditResend = { msg ->
             binding.messageInput.setText(msg.text)
             binding.messageInput.setSelection(msg.text.length)
@@ -223,6 +227,11 @@ class ChatActivity : AppCompatActivity() {
     private fun showChatMenu() {
         val ar = isArabicUi()
         val items = arrayOf(
+            if (ar) "بحث في المحادثة 🔎" else "Search this chat 🔎",
+            if (ar) "المفضلة ⭐" else "Starred messages ⭐",
+            if (ar) "تصدير المحادثة كملف 📄" else "Export chat as file 📄",
+            if (ar) (if (continuousDictation) "الإملاء المستمر: شغال 🎙️" else "الإملاء المستمر: مقفول 🎙️")
+            else (if (continuousDictation) "Continuous dictation: on 🎙️" else "Continuous dictation: off 🎙️"),
             if (ar) "مشاركة المحادثة 📤" else "Share conversation 📤",
             if (ar) "إحصائيات المحرك ⚡" else "Engine stats ⚡",
             if (prefs.voiceLanguage == "ar-EG") "Voice input: عربي (tap for English)" else "Voice input: English (اضغط للعربي)",
@@ -234,17 +243,27 @@ class ChatActivity : AppCompatActivity() {
             .setTitle(if (ar) "خيارات الشات" else "Chat options")
             .setItems(items) { _, which ->
                 when (which) {
-                    0 -> shareConversation()
-                    1 -> showEngineStats()
-                    2 -> {
+                    0 -> searchInChat()
+                    1 -> showFavorites()
+                    2 -> exportChatToFile()
+                    3 -> {
+                        continuousDictation = !continuousDictation
+                        toast(
+                            if (continuousDictation) "الإملاء المستمر شغال - هيفضل يسمع لحد ما توقفه"
+                            else "الإملاء المستمر مقفول"
+                        )
+                    }
+                    4 -> shareConversation()
+                    5 -> showEngineStats()
+                    6 -> {
                         prefs.voiceLanguage = if (prefs.voiceLanguage == "ar-EG") "en-US" else "ar-EG"
                         toast(
                             if (prefs.voiceLanguage == "ar-EG") "التعرف الصوتي: عربي"
                             else "Voice input: English"
                         )
                     }
-                    3 -> prefs.autoScroll = !prefs.autoScroll
-                    4 -> {
+                    7 -> prefs.autoScroll = !prefs.autoScroll
+                    8 -> {
                         // Cycle 100% → 115% → 130% → 85% → 100%
                         val next = when {
                             prefs.chatFontScale < 1.0f -> 1.0f
@@ -530,10 +549,21 @@ class ChatActivity : AppCompatActivity() {
                 }
 
                 override fun onResults(results: Bundle?) {
-                    stopListeningUi()
                     val matches = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
+                    if (continuousDictation && listening) {
+                        // Keep listening: append the segment, start the next one
+                        if (text.isNotEmpty()) {
+                            val existing = binding.messageInput.text?.toString().orEmpty()
+                            val merged = if (existing.isEmpty()) text else "$existing $text"
+                            binding.messageInput.setText(merged)
+                            binding.messageInput.setSelection(merged.length)
+                        }
+                        binding.messageInput.postDelayed({ startListening() }, 300)
+                        return
+                    }
+                    stopListeningUi()
                     binding.messageInput.setText("")
                     if (text.isNotEmpty()) {
                         handleUserText(text, isRetry = false, fromVoice = true)
@@ -541,6 +571,14 @@ class ChatActivity : AppCompatActivity() {
                 }
 
                 override fun onError(error: Int) {
+                    if (continuousDictation && listening &&
+                        (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                            error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                    ) {
+                        // Silence does not end continuous dictation
+                        binding.messageInput.postDelayed({ startListening() }, 400)
+                        return
+                    }
                     stopListeningUi()
                     if (error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
@@ -568,6 +606,7 @@ class ChatActivity : AppCompatActivity() {
 
     private fun onMicClicked() {
         if (listening) {
+            continuousDictation = false
             speechRecognizer?.stopListening()
             stopListeningUi()
             return
@@ -617,6 +656,9 @@ class ChatActivity : AppCompatActivity() {
 
     private var lastInputWasVoice = false
 
+    /** When on, the mic keeps listening and appending text until tapped off. */
+    private var continuousDictation = false
+
     private fun handleUserText(text: String, isRetry: Boolean, fromVoice: Boolean = true) {
         lastInputWasVoice = fromVoice
         if (!isRetry) {
@@ -658,11 +700,20 @@ class ChatActivity : AppCompatActivity() {
             ContextCompat.getColor(this, R.color.text_secondary)
         )
         thinkingJob?.cancel()
+        val startedAt = System.currentTimeMillis()
         thinkingJob = lifecycleScope.launch {
-            kotlinx.coroutines.delay(45_000)
-            binding.personaStatus.text =
-                if (isArabicUi()) "لسه بفكر… النموذج بيرد ببطء ⏳"
-                else "Still thinking… the model is slow ⏳"
+            // Live elapsed timer: on-device inference takes seconds, and a
+            // moving counter reads as progress, not a hang
+            while (true) {
+                kotlinx.coroutines.delay(1_000)
+                val secs = (System.currentTimeMillis() - startedAt) / 1000
+                binding.personaStatus.text = when {
+                    secs < 45 ->
+                        (if (isArabicUi()) "بيفكر… 🤔 " else "Thinking… 🤔 ") + "${secs}s"
+                    else ->
+                        (if (isArabicUi()) "لسه بفكر… النموذج بيرد ببطء ⏳ " else "Still thinking… ⏳ ") + "${secs}s"
+                }
+            }
         }
     }
 
@@ -697,6 +748,7 @@ class ChatActivity : AppCompatActivity() {
                     else ""
                 addAiMessageRevealed(spoken + speedNote)
                 speak(spoken)
+                buildFollowups(spoken)
                 if (AlphaEngine.lastBatterySaver) {
                     addAiMessage("🔋 البطارية ضعيفة، فاشتغلت بوضع توفير الطاقة (أبطأ شوية بس بيوفر).")
                 }
@@ -745,6 +797,7 @@ class ChatActivity : AppCompatActivity() {
             val (spoken, actions) = AlphaEngine.parseActions(reply)
             addAiMessageRevealed(spoken.ifBlank { "اتنفذ ✅" })
             speak(spoken)
+            buildFollowups(spoken)
             if (actions.isNotEmpty()) {
                 confirmThenExecute(actions)
             }
@@ -807,6 +860,123 @@ class ChatActivity : AppCompatActivity() {
     private fun scrollToBottom() {
         if (prefs.autoScroll && adapter.itemCount > 0) {
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+        }
+    }
+
+    /** Search inside the current conversation and jump to the first hit. */
+    private fun searchInChat() {
+        val input = android.widget.EditText(this).apply {
+            hint = if (isArabicUi()) "كلمة أو جزء من رسالة…" else "Word or part of a message…"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (isArabicUi()) "بحث في المحادثة" else "Search this chat")
+            .setView(input)
+            .setPositiveButton(if (isArabicUi()) "ابحث" else "Search") { _, _ ->
+                val query = input.text?.toString()?.trim().orEmpty()
+                if (query.isEmpty()) return@setPositiveButton
+                val hits = adapter.snapshot().withIndex()
+                    .filter { it.value.text.contains(query, ignoreCase = true) }
+                if (hits.isEmpty()) {
+                    toast(if (isArabicUi()) "مفيش نتايج" else "No matches")
+                } else {
+                    toast(
+                        if (isArabicUi()) "${hits.size} نتيجة - آخر واحدة تحت"
+                        else "${hits.size} matches - latest one below"
+                    )
+                    binding.chatRecycler.smoothScrollToPosition(hits.last().index)
+                }
+            }
+            .setNegativeButton(if (isArabicUi()) "لأ" else "Cancel", null)
+            .show()
+    }
+
+    /** All starred messages across characters. */
+    private fun showFavorites() {
+        val favs = prefs.favorites()
+        if (favs.isEmpty()) {
+            toast(if (isArabicUi()) "مفيش رسايل مفضلة لسه - دوس مطولًا على أي رسالة" else "No starred messages yet - long-press any message")
+            return
+        }
+        val text = favs.takeLast(30).reversed().joinToString("\n\n") { entry ->
+            val parts = entry.split("|", limit = 3)
+            if (parts.size == 3) "⭐ [${parts[0]}] ${parts[2].take(300)}" else "⭐ $entry"
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (isArabicUi()) "المفضلة ⭐" else "Starred ⭐")
+            .setMessage(text)
+            .setPositiveButton("OK", null)
+            .setNeutralButton(if (isArabicUi()) "امسح الكل" else "Clear all") { _, _ ->
+                prefs.clearFavorites()
+            }
+            .show()
+    }
+
+    /** Writes the conversation to Downloads as a text file (no permission). */
+    private fun exportChatToFile() {
+        val transcript = buildString {
+            append("Alpha AI - ").append(persona.displayName).append(" - ")
+                .append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US)
+                    .format(java.util.Date())).append("\n\n")
+            adapter.snapshot().forEach { msg ->
+                append(if (msg.isUser) "Me: " else "${persona.displayName}: ")
+                append(msg.text).append("\n\n")
+            }
+        }
+        runCatching {
+            val name = "AlphaAI-${persona.displayName}-" +
+                java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.US)
+                    .format(java.util.Date()) + ".txt"
+            val values = android.content.ContentValues().apply {
+                put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
+                put(android.provider.MediaStore.Downloads.MIME_TYPE, "text/plain")
+            }
+            val uri = contentResolver.insert(
+                android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, values
+            ) ?: error("no uri")
+            contentResolver.openOutputStream(uri)?.use {
+                it.write(transcript.toByteArray(Charsets.UTF_8))
+            }
+            toast(if (isArabicUi()) "اتصدرت في Downloads: $name" else "Exported to Downloads: $name")
+        }.onFailure {
+            toast(if (isArabicUi()) "التصدير فشل" else "Export failed")
+        }
+    }
+
+    /**
+     * Contextual follow-up chips under the latest AI reply: a question in the
+     * reply gets yes/no options, other replies get deeper-dive shortcuts.
+     */
+    private fun buildFollowups(replyText: String) {
+        binding.suggestionRow.removeAllViews()
+        val ar = isArabicUi()
+        val asks = replyText.contains('?') || replyText.contains('؟')
+        val chips = if (asks) {
+            if (ar) listOf("آه", "لأ", "قولي أكتر") else listOf("Yes", "No", "Tell me more")
+        } else {
+            if (ar) listOf("اشرح أكتر", "ومعلومة تانية؟", "لخصهالي")
+            else listOf("Explain more", "Another fact?", "Summarize it")
+        }
+        binding.suggestionScroll.visibility = android.view.View.VISIBLE
+        val density = resources.displayMetrics.density
+        chips.forEach { chip ->
+            val view = android.widget.TextView(this).apply {
+                text = chip
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_primary))
+                textSize = 13f
+                setBackgroundResource(R.drawable.bg_card_glass)
+                val h = (14 * density).toInt()
+                val v = (8 * density).toInt()
+                setPadding(h, v, h, v)
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * density).toInt() }
+                setOnClickListener {
+                    binding.suggestionScroll.visibility = android.view.View.GONE
+                    handleUserText(chip, isRetry = false, fromVoice = false)
+                }
+            }
+            binding.suggestionRow.addView(view)
         }
     }
 

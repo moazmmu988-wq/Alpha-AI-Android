@@ -147,6 +147,9 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     /** User-bubble long-press: edit & resend. */
     var onEditResend: ((ChatMessage) -> Unit)? = null
 
+    /** Long-press: star/unstar into favorites. */
+    var onStar: ((ChatMessage) -> Unit)? = null
+
     fun add(message: ChatMessage) {
         finishReveal()
         messages.add(message)
@@ -251,13 +254,25 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                 ).show()
             }
             val editResend = onEditResend
+            val star = onStar
             if (message.isUser && editResend != null) {
-                // User bubble: offer Copy and Edit & resend
+                // User bubble: Copy / Edit & resend / Star
                 android.app.AlertDialog.Builder(view.context)
-                    .setItems(arrayOf("Copy", "Edit & resend")) { _, which ->
+                    .setItems(arrayOf("Copy", "Edit & resend", "⭐ Star")) { _, which ->
                         when (which) {
                             0 -> copy()
                             1 -> editResend(message)
+                            2 -> star?.invoke(message)
+                        }
+                    }
+                    .show()
+            } else if (star != null && !message.isTyping && message.text.isNotBlank()) {
+                // AI bubble: Copy / Star
+                android.app.AlertDialog.Builder(view.context)
+                    .setItems(arrayOf("Copy", "⭐ Star")) { _, which ->
+                        when (which) {
+                            0 -> copy()
+                            1 -> star.invoke(message)
                         }
                     }
                     .show()

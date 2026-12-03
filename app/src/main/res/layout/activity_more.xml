@@ -925,6 +925,13 @@
                     android:textColor="@color/text_primary"
                     android:textSize="14sp" />
 
+                <Button
+                    android:id="@+id/voicePickerButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="Choose Android voice (manual)" />
+
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

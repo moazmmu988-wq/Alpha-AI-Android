@@ -1,0 +1,362 @@
+package com.alphaai.assistant
+
+import android.content.Context
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Every phone action the app can perform, declared once as a real tool.
+ *
+ * One entry carries the JSON schema the model sees, the one-line Arabic
+ * description that goes into the system prompt, and the canonical command
+ * string the tested [CommandProcessor] already understands. A function call
+ * and a typed sentence therefore land in the same code, and adding a tool is
+ * one row - not a new branch in three files.
+ */
+object ToolRegistry {
+
+    class Tool(
+        val name: String,
+        val ar: String,
+        val params: JSONObject,
+        /** Real-world consequences: the user confirms before it runs. */
+        val destructive: Boolean = false,
+        /** Canonical command for CommandProcessor. */
+        val command: (String) -> String
+    )
+
+    private fun p(type: String, desc: String, values: List<String>? = null): JSONObject {
+        val o = JSONObject().put("type", type).put("description", desc)
+        if (values != null) o.put("enum", JSONArray(values))
+        return o
+    }
+
+    private fun schema(required: List<String>, vararg props: Pair<String, JSONObject>): JSONObject {
+        val properties = JSONObject()
+        props.forEach { (key, value) -> properties.put(key, value) }
+        return JSONObject()
+            .put("type", "object")
+            .put("properties", properties)
+            .put("required", JSONArray(required))
+    }
+
+    private val NO_ARGS = schema(emptyList())
+
+    private val ON_OFF = listOf("on", "off")
+
+    /** In prompt order: what the user can ask for, and nothing else. */
+    val ALL: List<Tool> = listOf(
+        Tool(
+            "open_app", "تفتح تطبيق على الموبايل",
+            schema(listOf("app"), "app" to p("string", "اسم التطبيق زي whatsapp أو يوتيوب"))
+        ) { "open $it" },
+
+        Tool(
+            "call_contact", "تعمل مكالمة لحد من جهات الاتصال",
+            schema(listOf("name"), "name" to p("string", "اسم الشخص")),
+            destructive = true
+        ) { "call $it" },
+
+        Tool(
+            "send_whatsapp", "تفتح واتساب على محادثة شخص",
+            schema(listOf("name"), "name" to p("string", "اسم الشخص")),
+            destructive = true
+        ) { "whatsapp $it" },
+
+        Tool(
+            "send_sms", "تبعت رسالة نصية",
+            schema(
+                listOf("name", "message"),
+                "name" to p("string", "اسم الشخص"),
+                "message" to p("string", "نص الرسالة")
+            ),
+            destructive = true
+        ) { arg -> "ابعت رسالة $arg" },
+
+        Tool(
+            "set_alarm", "تظبط منبه على وقت معين",
+            schema(listOf("time"), "time" to p("string", "الوقت بنظام 24 ساعة زي 07:30"))
+        ) { "set alarm $it" },
+
+        Tool(
+            "set_timer", "تشغل مؤقت بعدد دقايق",
+            schema(listOf("minutes"), "minutes" to p("integer", "عدد الدقايق"))
+        ) { "set timer $it" },
+
+        Tool(
+            "set_reminder", "تفكر المستخدم بحاجة بعد شوية",
+            schema(listOf("what"), "what" to p("string", "الحاجة اللي يفكرني بيها"))
+        ) { "remind me $it" },
+
+        Tool(
+            "web_search", "تدور على حاجة على النت",
+            schema(listOf("query"), "query" to p("string", "كلمة البحث"))
+        ) { "search for $it" },
+
+        Tool(
+            "flashlight", "تشغل أو تقفل الكشاف",
+            schema(listOf("state"), "state" to p("string", "on أو off", ON_OFF))
+        ) { "flashlight $it" },
+
+        Tool(
+            "wifi_panel", "تفتح إعدادات الواي فاي",
+            NO_ARGS
+        ) { "wifi" },
+
+        Tool(
+            "bluetooth_panel", "تفتح إعدادات البلوتوث",
+            NO_ARGS
+        ) { "bluetooth" },
+
+        Tool(
+            "volume", "تظبط الصوت",
+            schema(
+                listOf("level"),
+                "level" to p("string", "up أو down أو mute", listOf("up", "down", "mute"))
+            )
+        ) { arg -> if (arg.equals("mute", true)) "mute" else "volume $arg" },
+
+        Tool(
+            "media", "تتحكم في الموسيقى الشغالة",
+            schema(
+                listOf("action"),
+                "action" to p(
+                    "string", "play أو pause أو next أو previous",
+                    listOf("play", "pause", "next", "previous")
+                )
+            )
+        ) { arg ->
+            when (arg.lowercase()) {
+                "next" -> "next song"
+                "previous" -> "previous song"
+                else -> "play music"
+            }
+        },
+
+        Tool(
+            "brightness", "تظبط سطوع الشاشة",
+            schema(
+                listOf("direction"),
+                "direction" to p("string", "up أو down", listOf("up", "down"))
+            )
+        ) { "brightness $it" },
+
+        Tool(
+            "screenshot", "تاخد لقطة شاشة",
+            NO_ARGS
+        ) { "screenshot" },
+
+        Tool(
+            "open_notifications", "تفتح لوحة الإشعارات",
+            NO_ARGS
+        ) { "open notifications" },
+
+        Tool(
+            "open_quick_settings", "تفتح الإعدادات السريعة",
+            NO_ARGS
+        ) { "quick settings" },
+
+        Tool(
+            "navigation", "تتحرك جوه الموبايل: رجوع أو هوم أو التطبيقات المفتوحة",
+            schema(
+                listOf("target"),
+                "target" to p(
+                    "string", "back أو home أو recents",
+                    listOf("back", "home", "recents")
+                )
+            )
+        ) { arg ->
+            when (arg.lowercase()) {
+                "home" -> "go home"
+                "recents" -> "recent apps"
+                else -> "go back"
+            }
+        },
+
+        Tool(
+            "scroll", "تعمل سكرول لفوق أو لتحت",
+            schema(
+                listOf("direction"),
+                "direction" to p("string", "down أو up", listOf("down", "up"))
+            )
+        ) { "scroll $it" },
+
+        Tool(
+            "lock_phone", "تقفل شاشة الموبايل",
+            NO_ARGS,
+            destructive = true
+        ) { "lock the phone" },
+
+        Tool(
+            "type_text", "تكتب نص في المكان اللي المؤشر فيه",
+            schema(listOf("text"), "text" to p("string", "النص المطلوب كتابته"))
+        ) { "type $it" },
+
+        Tool(
+            "device_status", "تقرا حالة الموبايل: البطارية أو المساحة أو الرام أو النت أو الوقت أو التاريخ أو الإصدار",
+            schema(
+                listOf("what"),
+                "what" to p(
+                    "string", "battery أو storage أو ram أو network أو time أو date أو version أو clipboard",
+                    listOf("battery", "storage", "ram", "network", "time", "date", "version", "clipboard")
+                )
+            )
+        ) { arg ->
+            when (arg.lowercase()) {
+                "storage" -> "free storage"
+                "ram" -> "free ram"
+                "network" -> "network status"
+                "time" -> "what time"
+                "date" -> "what's the date"
+                "version" -> "app version"
+                "clipboard" -> "read clipboard"
+                else -> "battery"
+            }
+        },
+
+        Tool(
+            "airplane", "تشغل أو تقفل وضع الطيران",
+            schema(listOf("state"), "state" to p("string", "on أو off", ON_OFF))
+        ) { "airplane mode $it" },
+
+        Tool(
+            "do_not_disturb", "تشغل أو تقفل وضع عدم الإزعاج",
+            schema(listOf("state"), "state" to p("string", "on أو off", ON_OFF))
+        ) { "do not disturb $it" },
+
+        Tool(
+            "hotspot", "تفتح إعدادات نقطة الاتصال",
+            NO_ARGS
+        ) { "hotspot" },
+
+        Tool(
+            "open_settings", "تفتح إعدادات الموبايل",
+            NO_ARGS
+        ) { "open settings" },
+
+        Tool(
+            "open_camera", "تفتح الكاميرا",
+            NO_ARGS
+        ) { "open camera" },
+
+        Tool(
+            "power_menu", "تفتح قائمة الطاقة (قفل / ريستارت / إطفاء)",
+            NO_ARGS,
+            destructive = true
+        ) { "power menu" },
+
+        Tool(
+            "background_listening", "تشغل أو تقفل الاستماع في الخلفية",
+            schema(listOf("state"), "state" to p("string", "on أو off", ON_OFF))
+        ) { arg -> if (arg.equals("off", true)) "stop background" else "start background" },
+
+        Tool(
+            "repeat_last", "تقول الرد الأخير تاني",
+            NO_ARGS
+        ) { "repeat that" },
+
+        Tool(
+            "remember", "تحفظ معلومة عن المستخدم تفتكرها بعدين",
+            schema(listOf("fact"), "fact" to p("string", "المعلومة زي: اسمي معاذ"))
+        ) { "افتكر ان $it" },
+
+        Tool(
+            "forget_all", "تمسح كل اللي فاكره عن المستخدم",
+            NO_ARGS,
+            destructive = true
+        ) { "انسى كل حاجة" }
+    )
+
+    fun byName(name: String): Tool? = ALL.firstOrNull { it.name == name }
+
+    fun isDestructive(name: String): Boolean = byName(name)?.destructive == true
+
+    /** The tools array in the OpenAI-compatible shape every provider accepts. */
+    fun schema(): JSONArray {
+        val tools = JSONArray()
+        ALL.forEach { tool ->
+            tools.put(
+                JSONObject().put("type", "function").put(
+                    "function",
+                    JSONObject()
+                        .put("name", tool.name)
+                        .put("description", tool.ar)
+                        .put("parameters", tool.params)
+                )
+            )
+        }
+        return tools
+    }
+
+    /** The tool list as one line each, for the system prompt. */
+    fun promptList(): String = ALL.joinToString("\n") { "- ${it.name}: ${it.ar}" }
+
+    /**
+     * Egyptian phrasings mapped to the tool they must trigger. These are the
+     * examples the model copies from; they also double as the audit matrix.
+     */
+    val FEW_SHOTS: List<Pair<String, String>> = listOf(
+        "نبهني الساعة 7 الصبح" to "set_alarm",
+        "صحيني قبل الفجر بساعة" to "set_alarm",
+        "اعملي مؤقت 10 دقايق" to "set_timer",
+        "فكرني أتصل بأمي بعد نص ساعة" to "set_reminder",
+        "افتح يوتيوب" to "open_app",
+        "شغل واتساب" to "open_app",
+        "اتصل ببابا" to "call_contact",
+        "كلم ماما" to "call_contact",
+        "ابعت واتساب لأحمد" to "send_whatsapp",
+        "ابعت رسالة لسارة قولها اني جاي" to "send_sms",
+        "دور على أسعار البيتكوين" to "web_search",
+        "ولع الكشاف" to "flashlight",
+        "اقفل الفلاش" to "flashlight",
+        "علي الصوت" to "volume",
+        "كتم الصوت" to "volume",
+        "شغل الأغنية اللي بعدها" to "media",
+        "خد سكرين شوت" to "screenshot",
+        "نزل تحت" to "scroll",
+        "اطلع فوق" to "scroll",
+        "البطارية فيها كام" to "device_status",
+        "النت شغال" to "device_status",
+        "الساعة كام" to "device_status",
+        "اقفل الشاشة" to "lock_phone",
+        "شغل وضع الطيران" to "airplane",
+        "افتح الإشعارات" to "open_notifications",
+        "افتكر ان اسمي معاذ" to "remember",
+        "كرر" to "repeat_last",
+        "شغل الاستماع في الخلفية" to "background_listening"
+    )
+
+    /** The arguments of a call, in the order the schema declares them. */
+    fun argFor(tool: Tool, args: JSONObject): String {
+        val required = tool.params.optJSONArray("required") ?: return ""
+        return (0 until required.length())
+            .joinToString(" ") { args.optString(required.optString(it)).trim() }
+            .trim()
+    }
+
+    /** Runs one tool call through the tested command layer. */
+    fun run(context: Context, name: String, args: JSONObject): String {
+        val tool = byName(name) ?: return "⚠️ أداة مش معروفة: $name"
+        return try {
+            val result = CommandProcessor(context).process(tool.command(argFor(tool, args)))
+            if (result.handled) "✅ ${result.reply}" else "⚠️ ${result.reply.ifBlank { tool.ar }}"
+        } catch (e: Exception) {
+            "⚠️ مقدرتش أنفذ ${tool.ar} 🙏"
+        }
+    }
+
+    /** Destructive calls still go through the spoken/dialog confirmation. */
+    fun toAction(name: String, args: JSONObject): AlphaEngine.Action? {
+        val tool = byName(name) ?: return null
+        val arg = argFor(tool, args)
+        return when (name) {
+            "call_contact" -> AlphaEngine.Action("call", arg)
+            "send_whatsapp" -> AlphaEngine.Action("whatsapp", arg)
+            "send_sms" -> AlphaEngine.Action("sms", arg)
+            "lock_phone" -> AlphaEngine.Action("lock", "")
+            "power_menu" -> AlphaEngine.Action("power_menu", "")
+            "forget_all" -> AlphaEngine.Action("forget_all", "")
+            else -> null
+        }
+    }
+}

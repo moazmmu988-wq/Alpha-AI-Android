@@ -112,6 +112,14 @@ class ChatActivity : AppCompatActivity() {
             )
         }
         adapter.onRegenerate = { regenerate() }
+        adapter.onQuote = { msg ->
+            // Quote just enough to give the model context, not a wall of text
+            val snippet = msg.text.replace("\n", " ").take(180)
+            val prefix = if (msg.isUser) "" else "${persona.displayName}: "
+            binding.messageInput.setText("> $prefix$snippet\n\n")
+            binding.messageInput.setSelection(binding.messageInput.text?.length ?: 0)
+            binding.messageInput.requestFocus()
+        }
         adapter.onEditResend = { msg ->
             binding.messageInput.setText(msg.text)
             binding.messageInput.setSelection(msg.text.length)
@@ -200,6 +208,7 @@ class ChatActivity : AppCompatActivity() {
         }
 
         restoreHistory()
+        restoreDraft()
 
         if (adapter.itemCount == 0) {
             addAiMessage(greeting(), speak = false)
@@ -225,6 +234,7 @@ class ChatActivity : AppCompatActivity() {
         val text = binding.messageInput.text?.toString()?.trim().orEmpty()
         if (text.isNotEmpty()) {
             binding.messageInput.setText("")
+            prefs.setDraft(persona.name, "")
             handleUserText(text, isRetry = false, fromVoice = false)
         }
     }
@@ -1068,6 +1078,15 @@ class ChatActivity : AppCompatActivity() {
             prefs.saveChatHistory(persona.name, arr.toString())
         } catch (e: Exception) {
             // history is best-effort
+        }
+    }
+
+    /** Put back whatever he typed but never sent. */
+    private fun restoreDraft() {
+        val draft = prefs.draft(persona.name)
+        if (draft.isNotBlank() && binding.messageInput.text.isNullOrBlank()) {
+            binding.messageInput.setText(draft)
+            binding.messageInput.setSelection(draft.length)
         }
     }
 

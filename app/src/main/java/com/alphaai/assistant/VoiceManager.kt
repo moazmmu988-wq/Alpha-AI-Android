@@ -101,6 +101,8 @@ object VoiceManager {
         }
         val arabic = cleaned.any { it in '؀'..'ۿ' }
         val prefs = Prefs(context)
+        // Remember the last answer so "repeat that" works later
+        if (text.isNotBlank()) prefs.lastSpokenText = text
         val modelManager = ModelManager(context, prefs)
         val finalPitch = pitch * prefs.voicePitch * prefs.personaPitchFactor(persona.name)
         val tunedRate = rate * prefs.personaRateFactor(persona.name)

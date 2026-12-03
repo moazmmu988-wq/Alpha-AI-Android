@@ -156,6 +156,9 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
     /** Long-press on the newest AI bubble: ask the model again. */
     var onRegenerate: (() -> Unit)? = null
 
+    /** Long-press any bubble: quote it back into the input. */
+    var onQuote: ((ChatMessage) -> Unit)? = null
+
     fun add(message: ChatMessage) {
         finishReveal()
         messages.add(message)
@@ -264,18 +267,19 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
             if (message.isUser && editResend != null) {
                 // User bubble: Copy / Edit & resend / Star
                 android.app.AlertDialog.Builder(view.context)
-                    .setItems(arrayOf("Copy", "Edit & resend", "⭐ Star")) { _, which ->
+                    .setItems(arrayOf("Copy", "Edit & resend", "⭐ Star", "💬 Quote")) { _, which ->
                         when (which) {
                             0 -> copy()
                             1 -> editResend(message)
                             2 -> star?.invoke(message)
+                            3 -> onQuote?.invoke(message)
                         }
                     }
                     .show()
             } else if (star != null && !message.isTyping && message.text.isNotBlank()) {
                 // AI bubble: Copy / Star / Speak / Copy code (when present)
                 val hasCode = message.text.contains("```")
-                val items = mutableListOf("Copy", "⭐ Star", "🔊 Speak")
+                val items = mutableListOf("Copy", "⭐ Star", "🔊 Speak", "💬 Quote")
                 if (hasCode) items.add("Copy code")
                 // Only the last answer can be regenerated
                 if (onRegenerate != null && position == itemCount - 1) items.add("🔁 Regenerate")
@@ -286,6 +290,7 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
                             "⭐ Star" -> star.invoke(message)
                             "🔊 Speak" -> onSpeak?.invoke(message)
                             "🔁 Regenerate" -> onRegenerate?.invoke()
+                            "💬 Quote" -> onQuote?.invoke(message)
                             "Copy code" -> {
                                 val code = Regex("""```(?:\w+)?\n?([\s\S]*?)```""")
                                     .find(message.text)?.groupValues?.get(1)?.trim()

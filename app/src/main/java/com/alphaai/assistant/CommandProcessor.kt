@@ -42,6 +42,18 @@ class CommandProcessor(private val context: Context) {
         if (memResult != null) return memResult
 
         return when {
+            // "repeat that" - replay the last answer (also re-shows it in chat)
+            matches(text, "repeat that", "say that again", "repeat the last", "كرر", "كررلي",
+                "قول تاني", "قول تاني كده", "عيد الرد", "عيدها") -> {
+                val last = Prefs(context).lastSpokenText
+                Result(
+                    true,
+                    if (last.isBlank())
+                        (if (ar) "لسه مكتبتش حاجة أعيدها 🤷" else "Nothing to repeat yet 🤷")
+                    else last
+                )
+            }
+
             matches(text, "what time", "the time", "الساعه", "الساعة", "الوقت") ->
                 Result(true, tellTime(ar))
 

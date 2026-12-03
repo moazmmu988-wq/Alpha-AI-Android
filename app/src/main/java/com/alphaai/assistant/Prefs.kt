@@ -88,6 +88,20 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_WAKE_WORD, false)
         set(value) = sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
 
+    // ---- last thing the assistant said (for "repeat that") ----
+
+    var lastSpokenText: String
+        get() = sp.getString(KEY_LAST_SPOKEN, "") ?: ""
+        set(value) = sp.edit().putString(KEY_LAST_SPOKEN, value.takeLast(4000)).apply()
+
+    // ---- unsent draft, per persona (survives leaving the screen) ----
+
+    fun draft(personaName: String): String =
+        sp.getString(KEY_DRAFT_PREFIX + personaName, "") ?: ""
+
+    fun setDraft(personaName: String, text: String) =
+        sp.edit().putString(KEY_DRAFT_PREFIX + personaName, text.take(4000)).apply()
+
     // ---- per-persona full prompt override (empty = built-in prompt) ----
 
     fun promptOverride(personaName: String): String =
@@ -364,6 +378,8 @@ class Prefs(context: Context) {
         private const val KEY_WAKE_WORD = "wake_word_enabled"
         private const val KEY_EXTRA_PREFIX = "extra_prompt_"
         private const val KEY_OVERRIDE_PREFIX = "prompt_override_"
+        private const val KEY_LAST_SPOKEN = "last_spoken_text"
+        private const val KEY_DRAFT_PREFIX = "draft_"
         private const val KEY_PITCH_PREFIX = "persona_pitch_"
         private const val KEY_RATE_PREFIX = "persona_rate_"
         private const val KEY_PERMS_ASKED = "permissions_asked"

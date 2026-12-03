@@ -706,7 +706,12 @@ class ChatActivity : AppCompatActivity() {
             adapter.removeLastIfTyping()
             when (res) {
                 is AiClient.Result.Ok -> {
-                    res.outcomes.forEach { addAiMessage(it) }
+                    // One bubble for all the action results. One bubble per
+                    // result used to leave two assistant turns in a row, and
+                    // that is what the provider rejected on every later send.
+                    if (res.outcomes.isNotEmpty()) {
+                        addAiMessage(res.outcomes.joinToString("\n"))
+                    }
                     val (rawSpoken, actions) = AlphaEngine.parseActions(res.text)
                     val spoken = AlphaEngine.sanitizeReply(rawSpoken, persona.displayName)
                     addAiMessageRevealed(

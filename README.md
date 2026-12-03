@@ -6,19 +6,31 @@ default-assistant role so it can be launched like a system assistant.
 
 ## Features
 
-- **On-device AI (v2)** - Chat fully offline with real LLMs running locally
-  via llama.cpp (`dev.ffmpegkit-maintained:llama-android`). On first opening a
-  character the app offers to download its model from Hugging Face
-  (Qwen2.5 / Qwen2.5-Coder Instruct, GGUF q4_k_m). Four size tiers are picked
-  to match the phone's RAM: 0.5B (~0.5 GB) for 2 GB devices, 1.5B (~1.1 GB)
-  for 3 GB, 3B (~2.1 GB) for 5-6 GB and 7B (~4.7 GB) for 7-8 GB. Downloads
-  resume after interruptions and are verified by exact byte size. Manage,
-  delete and re-download every model from the Models tab. arm64 devices only.
+- **On-device AI (v3)** - Chat fully offline with a real LLM running locally
+  via llama.cpp (`dev.ffmpegkit-maintained:llama-android`). Pick exactly ONE
+  of 4 models in the Models tab; it then works with every character (each
+  character brings its own personality through its system prompt):
+  0.5B Q4_K_M (~0.5 GB, 2 GB RAM), 1.5B IQ4_XS (~0.85 GB, 3 GB),
+  3B IQ4_XS (~1.6 GB, 4-6 GB) and 7B IQ4_XS (~3.9 GB, 7-8+ GB).
+  Models 1-3 use bartowski's imatrix IQ4_XS quantization - the smartest
+  quality-per-byte tradeoff; model 0 stays classic Q4_K_M.
+- **Background downloads** - downloads run in a foreground service with a
+  progress notification: they keep going when you leave the app, resume
+  after interruptions (HTTP Range), and every byte is verified against the
+  catalog's exact sizes.
+- **Background mode** - a foreground service keeps Alpha AI listening for
+  your voice even with the app closed; the mic pauses automatically while
+  the assistant speaks and resumes after. Starts again after reboot if on.
+- **HD neural voice** - optional on-device neural Arabic voice (Piper
+  "Kareem" via sherpa-onnx, vendored under Apache-2.0) that replaces the
+  stock Android voice for Arabic replies. English uses the best installed
+  Android TTS voice, auto-selected by quality.
 - **Four characters, four voices** - Kitty (casual chats and jokes, always
-  factually accurate), Stacy (teacher of every school subject, in every
-  language used in Egypt), Alpha (programming expert, uses Coder models) and
-  Nexus (science & math expert). Each has its own system prompt and its own
-  TTS voice (pitch and speed), with voice-test buttons in Settings.
+  factually accurate), Stacy (teacher of EVERY school subject including
+  science & math, in every language used in Egypt), Alpha (programming
+  expert) and Nexus (tech & gadgets expert). Every character speaks
+  authentic Egyptian Arabic by default and has its own voice
+  (pitch and speed), with voice-test buttons in Settings.
 - **Per-character memory** - every conversation is kept on-device per
   character and restored when you come back (clear it from Settings).
 - **Voice in / Voice out** - SpeechRecognizer for speech-to-text and

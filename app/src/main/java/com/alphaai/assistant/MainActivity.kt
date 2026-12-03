@@ -31,10 +31,9 @@ class MainActivity : AppCompatActivity() {
             allPermissionsLauncher.launch(allRuntimePermissions())
         }
 
-        val deviceTier = ModelCatalog.tierForRam(deviceRamBytes())
-        val labelFor: (Persona) -> String = { persona ->
-            val name = ModelCatalog.displayName(persona, deviceTier)
-            "$name · ${ModelCatalog.formatSize(deviceTier.totalBytes)} · ${deviceTier.ramLabel}"
+        val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
+        val labelFor: (Persona) -> String = { _ ->
+            "${recommended.displayName} · ${ModelCatalog.formatSize(recommended.totalBytes)} · ${recommended.ramLabel}"
         }
 
         // Characters carousel

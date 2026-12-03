@@ -1,0 +1,190 @@
+package com.alphaai.assistant
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+/**
+ * Foreground service that downloads models and the voice pack in the
+ * background with a progress notification. Leaving the app does NOT stop
+ * the download; partial files resume later. One download at a time,
+ * extra requests are queued.
+ */
+class DownloadService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private lateinit var modelManager: ModelManager
+    private lateinit var notificationManager: NotificationManager
+
+    override fun onCreate() {
+        super.onCreate()
+        modelManager = ModelManager(this, Prefs(this))
+        notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        createChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_CANCEL -> {
+                DownloadBus.requestCancel()
+                DownloadBus.clearQueue()
+                return START_STICKY
+            }
+            ACTION_DOWNLOAD -> {
+                val target = intent.getStringExtra(EXTRA_TARGET) ?: return START_NOT_STICKY
+                if (DownloadBus.isBusy()) {
+                    DownloadBus.enqueue(target)
+                    updateNotification("Queued: ${modelManager.targetLabel(target)}", 0, 0, false)
+                    return START_STICKY
+                }
+                startTarget(target)
+            }
+        }
+        return START_STICKY
+    }
+
+    private fun startTarget(targetId: String) {
+        DownloadBus.markRunning(targetId)
+        val label = modelManager.targetLabel(targetId)
+        val total = modelManager.targetTotalBytes(targetId)
+        startForegroundWithProgress(label, 0, total)
+
+        scope.launch {
+            try {
+                modelManager.download(targetId) { done, totalBytes ->
+                    DownloadBus.publish(
+                        DownloadBus.State(targetId, label, done, totalBytes, DownloadBus.Status.RUNNING)
+                    )
+                    updateNotification(label, done, totalBytes, true)
+                }
+                DownloadBus.publish(
+                    DownloadBus.State(targetId, label, total, total, DownloadBus.Status.DONE)
+                )
+                notifyFinished("Downloaded: $label")
+            } catch (e: Exception) {
+                val cancelled = DownloadBus.isCancelRequested()
+                DownloadBus.publish(
+                    DownloadBus.State(
+                        targetId, label, 0, total,
+                        if (cancelled) DownloadBus.Status.CANCELLED else DownloadBus.Status.ERROR,
+                        e.message
+                    )
+                )
+                notifyFinished(
+                    if (cancelled) "Download cancelled: $label"
+                    else "Download failed: $label - ${e.message ?: "check connection"}"
+                )
+            } finally {
+                DownloadBus.markRunning(null)
+                val next = DownloadBus.nextTarget()
+                if (next != null && !DownloadBus.isCancelRequested()) {
+                    startTarget(next)
+                } else {
+                    stopForeground(STOP_FOREGROUND_REMOVE)
+                    stopSelf()
+                }
+            }
+        }
+    }
+
+    private fun startForegroundWithProgress(label: String, done: Long, total: Long) {
+        val notification = buildNotification(label, done, total, ongoing = true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun updateNotification(label: String, done: Long, total: Long, ongoing: Boolean) {
+        notificationManager.notify(NOTIF_ID, buildNotification(label, done, total, ongoing))
+    }
+
+    private fun notifyFinished(text: String) {
+        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle("Alpha AI")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .build()
+        notificationManager.notify(NOTIF_ID + 1, notification)
+    }
+
+    private fun buildNotification(label: String, done: Long, total: Long, ongoing: Boolean): Notification {
+        val cancelIntent = PendingIntent.getService(
+            this, 1,
+            Intent(this, DownloadService::class.java).setAction(ACTION_CANCEL),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val openIntent = PendingIntent.getActivity(
+            this, 2,
+            Intent(this, ModelsActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val percent = if (total > 0) (done * 100 / total).toInt() else 0
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_download)
+            .setContentTitle("Downloading $label")
+            .setContentText(
+                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)} ($percent%)"
+            )
+            .setProgress(1000, (done * 1000 / maxOf(total, 1)).toInt(), total == 0L)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent)
+            .addAction(0, "Cancel", cancelIntent)
+            .build()
+    }
+
+    private fun createChannel() {
+        val channel = NotificationChannel(
+            CHANNEL_ID, "Model downloads", NotificationManager.IMPORTANCE_LOW
+        ).apply { description = "Progress of on-device model downloads" }
+        notificationManager.createNotificationChannel(channel)
+    }
+
+    override fun onDestroy() {
+        DownloadBus.markRunning(null)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val ACTION_DOWNLOAD = "com.alphaai.assistant.action.DOWNLOAD"
+        const val ACTION_CANCEL = "com.alphaai.assistant.action.CANCEL_DOWNLOAD"
+        const val EXTRA_TARGET = "extra_target"
+        private const val CHANNEL_ID = "downloads"
+        private const val NOTIF_ID = 4101
+
+        /** Starts (or queues) a background download for [targetId]. */
+        fun start(context: Context, targetId: String) {
+            val intent = Intent(context, DownloadService::class.java)
+                .setAction(ACTION_DOWNLOAD)
+                .putExtra(EXTRA_TARGET, targetId)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun cancel(context: Context) {
+            context.startService(
+                Intent(context, DownloadService::class.java).setAction(ACTION_CANCEL)
+            )
+        }
+    }
+}

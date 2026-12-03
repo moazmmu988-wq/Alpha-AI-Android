@@ -3,7 +3,6 @@ package com.alphaai.assistant
 import android.content.Context
 import android.os.StatFs
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -12,8 +11,10 @@ import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 
 /**
- * Downloads and tracks the GGUF model files of each character.
- * Files live in <external-files>/models (app-private, no permission needed).
+ * Downloads and verifies on-device assets: the 4 chat models (ids m0..m3)
+ * and the neural voice pack (ModelCatalog.VOICE_ID). Files live in the
+ * app-private external files dir; every part is resumable via HTTP Range
+ * and verified against its exact byte size from the catalog.
  */
 class ModelManager(private val context: Context, private val prefs: Prefs) {
 
@@ -22,93 +23,108 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
         .readTimeout(5, TimeUnit.MINUTES)
         .build()
 
-    private fun modelsDir(): File {
+    private fun baseDir(): File {
         val base = context.getExternalFilesDir("models") ?: File(context.filesDir, "models")
         base.mkdirs()
         return base
     }
 
-    private fun key(persona: Persona, tier: ModelCatalog.Tier) =
-        "${persona.name}_${tier.id}"
+    fun targetLabel(targetId: String): String =
+        ModelCatalog.modelById(targetId)?.displayName ?: ModelCatalog.VOICE_NAME
 
-    private fun localFile(persona: Persona, tier: ModelCatalog.Tier, mf: ModelCatalog.ModelFile) =
-        File(modelsDir(), "${persona.name.lowercase()}_${mf.fileName}")
+    fun targetTotalBytes(targetId: String): Long =
+        ModelCatalog.modelById(targetId)?.totalBytes ?: ModelCatalog.VOICE_TOTAL_BYTES
 
-    /** First file of the set: for multi-part GGUF this is the loadable entry. */
-    fun modelEntryFile(persona: Persona, tier: ModelCatalog.Tier): File =
-        localFile(persona, tier, tier.files.first())
+    private fun partsFor(targetId: String): Pair<String, List<ModelCatalog.Part>> {
+        val model = ModelCatalog.modelById(targetId)
+        return if (model != null) model.repo to model.parts
+        else ModelCatalog.VOICE_REPO to ModelCatalog.VOICE_PARTS
+    }
 
-    fun isDownloaded(persona: Persona, tier: ModelCatalog.Tier): Boolean {
-        if (!prefs.isModelDownloaded(key(persona, tier))) return false
-        // Re-verify on disk: files can be cleared by the system/user.
-        val ok = tier.files.all { mf ->
-            val f = localFile(persona, tier, mf)
-            f.exists() && f.length() == mf.sizeBytes
+    private fun localFile(targetId: String, partPath: String): File =
+        File(baseDir(), "$targetId/$partPath")
+
+    /** Loadable entry file of a chat model (the single GGUF). */
+    fun modelFile(modelId: String): File =
+        localFile(modelId, ModelCatalog.modelById(modelId)!!.parts.first().path)
+
+    /** Directory that holds the downloaded voice pack. */
+    fun voiceDir(): File = File(baseDir(), ModelCatalog.VOICE_ID)
+
+    fun isDownloaded(targetId: String): Boolean {
+        if (!prefs.isModelDownloaded(targetId)) return false
+        val ok = partsFor(targetId).second.all { part ->
+            val f = localFile(targetId, part.path)
+            f.exists() && f.length() == part.sizeBytes
         }
-        if (!ok) prefs.setModelDownloaded(key(persona, tier), false)
+        if (!ok) prefs.setModelDownloaded(targetId, false)
         return ok
     }
 
-    /** The tier actually downloaded for a persona, or null. */
-    fun downloadedTier(persona: Persona): ModelCatalog.Tier? =
-        ModelCatalog.tiersFor(persona).firstOrNull { isDownloaded(persona, it) }
+    /** The currently active chat model if it is actually on disk. */
+    fun activeModel(): ModelCatalog.LocalModel? {
+        val id = prefs.activeModelId ?: return null
+        val model = ModelCatalog.modelById(id) ?: return null
+        return if (isDownloaded(id)) model else null
+    }
 
-    fun freeBytes(): Long = runCatching { StatFs(modelsDir().absolutePath).availableBytes }.getOrDefault(0L)
+    /** Any downloaded chat model (used when the active one was deleted). */
+    fun anyDownloadedModel(): ModelCatalog.LocalModel? =
+        ModelCatalog.MODELS.firstOrNull { isDownloaded(it.id) }
 
-    fun modelsSizeBytes(): Long =
-        modelsDir().listFiles()?.filter { it.isFile }?.sumOf { it.length() } ?: 0L
+    fun freeBytes(): Long =
+        runCatching { StatFs(baseDir().absolutePath).availableBytes }.getOrDefault(0L)
 
-    fun deleteModel(persona: Persona, tier: ModelCatalog.Tier) {
-        tier.files.forEach { mf ->
-            localFile(persona, tier, mf).delete()
-            File(localFile(persona, tier, mf).absolutePath + ".part").delete()
-        }
-        prefs.setModelDownloaded(key(persona, tier), false)
+    fun storageUsedBytes(): Long =
+        baseDir().walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    fun deleteTarget(targetId: String) {
+        File(baseDir(), targetId).deleteRecursively()
+        prefs.setModelDownloaded(targetId, false)
+        if (prefs.activeModelId == targetId) prefs.activeModelId = null
     }
 
     fun deleteAllModels() {
-        modelsDir().listFiles()?.forEach { it.delete() }
+        baseDir().deleteRecursively()
         prefs.clearDownloadedModels()
+        prefs.activeModelId = null
     }
 
-    fun modelsStorageUsed(): Long = modelsSizeBytes()
-
     /**
-     * Downloads all parts of [tier] for [persona]. Calls [onProgress] on the
-     * main caller's dispatcher with (bytesDone, bytesTotal). Throws on failure.
+     * Downloads every part of [targetId], resuming partial files. Calls
+     * [onProgress] with (bytesDone, bytesTotal). Throws on failure.
      */
     suspend fun download(
-        persona: Persona,
-        tier: ModelCatalog.Tier,
+        targetId: String,
         onProgress: (done: Long, total: Long) -> Unit
     ) = withContext(Dispatchers.IO) {
-        val repo = tier.repo
-        val total = tier.totalBytes
+        val (repo, parts) = partsFor(targetId)
+        val total = parts.sumOf { it.sizeBytes }
         var done = 0L
-        for (mf in tier.files) {
-            val target = localFile(persona, tier, mf)
-            if (target.exists() && target.length() == mf.sizeBytes) {
-                done += mf.sizeBytes
+        for (part in parts) {
+            val target = localFile(targetId, part.path)
+            target.parentFile?.mkdirs()
+            if (target.exists() && target.length() == part.sizeBytes) {
+                done += part.sizeBytes
                 onProgress(done, total)
                 continue
             }
-            val part = File(target.absolutePath + ".part")
-            if (part.exists() && part.length() == mf.sizeBytes) {
-                part.renameTo(target)
-                done += mf.sizeBytes
+            val partFile = File(target.absolutePath + ".part")
+            if (partFile.exists() && partFile.length() == part.sizeBytes) {
+                partFile.renameTo(target)
+                done += part.sizeBytes
                 onProgress(done, total)
                 continue
             }
-            downloadFile(mf.url(repo), part, mf.sizeBytes, done, total, onProgress)
-            if (part.length() != mf.sizeBytes) {
-                part.delete()
-                throw ModelDownloadException("Incomplete download: ${mf.fileName}")
+            downloadFile(part.url(repo), partFile, part.sizeBytes, done, total, onProgress)
+            if (partFile.length() != part.sizeBytes) {
+                throw ModelDownloadException("Incomplete download: ${part.path}")
             }
-            part.renameTo(target)
-            done += mf.sizeBytes
+            partFile.renameTo(target)
+            done += part.sizeBytes
             onProgress(done, total)
         }
-        prefs.setModelDownloaded(key(persona, tier), true)
+        prefs.setModelDownloaded(targetId, true)
     }
 
     private fun downloadFile(
@@ -128,20 +144,23 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
         }
         val request = requestBuilder.build()
         client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful && response.code != 206) {
+            if (!response.isSuccessful) {
                 throw ModelDownloadException("HTTP ${response.code} for $url")
             }
             val body = response.body ?: throw ModelDownloadException("Empty body for $url")
-            // If the server ignored our Range header, restart from scratch.
+            // If the server ignored our Range header (200 instead of 206),
+            // restart the file from scratch.
             val resumed = response.code == 206 && existing > 0
             if (!resumed && existing > 0) out.delete()
-            val append = resumed
             body.byteStream().use { input ->
-                FileOutputStream(out, append).use { fos ->
+                FileOutputStream(out, resumed).use { fos ->
                     val buffer = ByteArray(256 * 1024)
-                    var written = if (append) existing else 0L
+                    var written = if (resumed) existing else 0L
                     var lastReport = 0L
                     while (true) {
+                        if (DownloadBus.isCancelRequested()) {
+                            throw ModelDownloadException("Cancelled by user")
+                        }
                         val read = input.read(buffer)
                         if (read == -1) break
                         fos.write(buffer, 0, read)

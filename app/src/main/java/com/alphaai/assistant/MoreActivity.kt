@@ -5,7 +5,7 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
+
 import android.widget.SeekBar
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -19,7 +19,6 @@ class MoreActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMoreBinding
     private lateinit var prefs: Prefs
     private lateinit var modelManager: ModelManager
-    private var testTts: TextToSpeech? = null
 
     private val roleLauncher =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) {
@@ -40,7 +39,9 @@ class MoreActivity : AppCompatActivity() {
         setupApi()
         setupAssistant()
         setupVoice()
+        setupBackground()
         setupStorage()
+        refreshHdVoiceStatus()
 
         binding.aboutText.text =
             "Alpha AI v2.0\nYour intelligent companion - on-device and cloud AI.\n" +
@@ -175,26 +176,88 @@ class MoreActivity : AppCompatActivity() {
             refreshVoiceLangButtons()
         }
 
-        testTts = TextToSpeech(this) { }
+        VoiceManager.init(this)
         binding.voiceTestStacy.setOnClickListener { testVoice(Persona.STACY) }
         binding.voiceTestAlpha.setOnClickListener { testVoice(Persona.ALPHA) }
         binding.voiceTestNexus.setOnClickListener { testVoice(Persona.NEXUS) }
         binding.voiceTestKitty.setOnClickListener { testVoice(Persona.KITTY) }
+
+        binding.hdVoiceSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.neuralVoiceEnabled = checked
+            refreshHdVoiceStatus()
+        }
+        binding.hdVoiceButton.setOnClickListener {
+            if (modelManager.isDownloaded(ModelCatalog.VOICE_ID)) {
+                VoiceManager.speak(
+                    this, "أهلاً بيك في ألفا! الصوت ده بيشتغل على موبايلك من غير نت خالص.",
+                    Persona.KITTY, 1.0f, 1.0f
+                )
+            } else {
+                DownloadService.start(this, ModelCatalog.VOICE_ID)
+                Toast.makeText(this, "Downloading HD voice in the background…", Toast.LENGTH_SHORT).show()
+            }
+        }
     }
 
     private fun testVoice(persona: Persona) {
-        val engine = testTts ?: return
         val arabic = prefs.voiceLanguage.startsWith("ar")
-        engine.language = if (arabic) Locale("ar", "EG") else Locale.US
-        engine.setPitch(persona.voicePitch)
-        engine.setSpeechRate(persona.voiceRate)
         val line = when (persona) {
-            Persona.STACY -> if (arabic) "أهلاً! أنا ستايسي، معلمتك في كل المواد." else "Hi! I'm Stacy, your teacher for every subject."
+            Persona.STACY -> if (arabic) "أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية." else "Hi! I'm Stacy, your teacher for every subject."
             Persona.ALPHA -> if (arabic) "أنا ألفا، مبرمجك الشخصي." else "I'm Alpha, your personal programmer."
-            Persona.NEXUS -> if (arabic) "أنا نيكسوس، خبير العلوم والرياضيات." else "I'm Nexus, your science and math expert."
+            Persona.NEXUS -> if (arabic) "أنا نيكسوس، خبير التكنولوجيا والأجهزة." else "I'm Nexus, your tech and gadgets expert."
             Persona.KITTY -> if (arabic) "مياو! أنا كيتي، صاحبتك للهزار والكلام الحلو." else "Meow! I'm Kitty, your playful companion."
         }
-        engine.speak(line, TextToSpeech.QUEUE_FLUSH, null, "voice_test")
+        VoiceManager.speak(this, line, persona, persona.voiceRate, persona.voicePitch)
+    }
+
+    // ---------- Background mode ----------
+
+    private val micPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) enableBackground(true) else binding.bgListeningSwitch.isChecked = false
+        }
+
+    private fun setupBackground() {
+        binding.bgListeningSwitch.isChecked = prefs.backgroundListening
+        binding.bgListeningSwitch.setOnCheckedChangeListener { _, checked ->
+            if (checked) {
+                if (androidx.core.content.ContextCompat.checkSelfPermission(
+                        this, android.Manifest.permission.RECORD_AUDIO
+                    ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                ) {
+                    micPermissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO)
+                } else {
+                    enableBackground(true)
+                }
+            } else {
+                enableBackground(false)
+            }
+        }
+    }
+
+    private fun enableBackground(on: Boolean) {
+        prefs.backgroundListening = on
+        if (on) AssistantService.start(this) else AssistantService.stop(this)
+        Toast.makeText(
+            this,
+            if (on) "Background listening on - the mic pauses while Alpha speaks"
+            else "Background listening off",
+            Toast.LENGTH_SHORT
+        ).show()
+    }
+
+    private fun refreshHdVoiceStatus() {
+        val downloaded = modelManager.isDownloaded(ModelCatalog.VOICE_ID)
+        binding.hdVoiceStatus.text = when {
+            downloaded && prefs.neuralVoiceEnabled ->
+                "HD voice active ✓ Arabic replies use the neural on-device voice."
+            downloaded -> "HD voice downloaded. Turn the switch on to use it."
+            else -> "Not downloaded (${ModelCatalog.formatSize(ModelCatalog.VOICE_TOTAL_BYTES)}). A natural neural Arabic voice that runs fully on-device."
+        }
+        binding.hdVoiceSwitch.isEnabled = downloaded
+        binding.hdVoiceSwitch.isChecked = downloaded && prefs.neuralVoiceEnabled
+        binding.hdVoiceButton.text =
+            if (downloaded) "Test HD voice" else "Download HD voice"
     }
 
     private fun refreshVoiceLangButtons() {
@@ -210,10 +273,10 @@ class MoreActivity : AppCompatActivity() {
     private fun setupStorage() {
         refreshStorageText()
         binding.deleteAllModelsButton.setOnClickListener {
-            val used = modelManager.modelsStorageUsed()
+            val used = modelManager.storageUsedBytes()
             AlertDialog.Builder(this)
                 .setTitle("Delete all on-device models?")
-                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage. Chats are kept; models can be downloaded again anytime.")
+                .setMessage("This frees ${ModelCatalog.formatSize(used)} of storage (models + HD voice). Chats are kept; everything can be downloaded again.")
                 .setPositiveButton("Delete all") { _, _ ->
                     LlmEngine.release()
                     modelManager.deleteAllModels()
@@ -238,12 +301,14 @@ class MoreActivity : AppCompatActivity() {
 
     private fun refreshStorageText() {
         binding.modelsStorageText.text =
-            "On-device models: ${ModelCatalog.formatSize(modelManager.modelsStorageUsed())}"
+            "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())}"
     }
 
-    override fun onDestroy() {
-        testTts?.stop()
-        testTts?.shutdown()
-        super.onDestroy()
+    override fun onResume() {
+        super.onResume()
+        refreshHdVoiceStatus()
+        refreshStorageText()
     }
+
+
 }

@@ -9,7 +9,6 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ProgressBar
 import android.widget.TextView
-import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
@@ -19,44 +18,45 @@ import com.alphaai.assistant.databinding.ActivityModelsBinding
 import kotlinx.coroutines.launch
 
 /**
- * On-device model gallery: every character x every RAM tier, with real
- * downloads from Hugging Face, progress, recommended badge and delete.
+ * The Models tab: exactly 4 on-device chat models to pick from (the chosen
+ * one works with every character), plus the optional HD neural Arabic voice.
+ * Downloads run in a foreground service, so leaving this screen does not
+ * stop them.
  */
 class ModelsActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityModelsBinding
+    private lateinit var prefs: Prefs
     private lateinit var modelManager: ModelManager
-    private lateinit var adapter: ModelRowsAdapter
-    private var deviceTier: ModelCatalog.Tier? = null
-    private var activeDownload: String? = null
+    private lateinit var adapter: RowsAdapter
+    private var recommendedId: String = "m0"
+    private var lastBusState: DownloadBus.State? = null
 
-    data class Row(
-        val persona: Persona,
-        val tier: ModelCatalog.Tier
-    ) {
-        val key: String get() = "${persona.name}_${tier.id}"
-    }
+    data class Row(val targetId: String, val isVoice: Boolean)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         binding = ActivityModelsBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        modelManager = ModelManager(this, Prefs(this))
-        deviceTier = ModelCatalog.tierForRam(deviceRamBytes())
+        prefs = Prefs(this)
+        modelManager = ModelManager(this, prefs)
+        recommendedId = ModelCatalog.recommendedFor(deviceRamBytes()).id
 
         binding.backButton.setOnClickListener { finish() }
 
-        val rows = mutableListOf<Row>()
-        Persona.values().forEach { persona ->
-            ModelCatalog.tiersFor(persona).forEach { tier ->
-                rows.add(Row(persona, tier))
-            }
-        }
-
-        adapter = ModelRowsAdapter(rows)
+        val rows = ModelCatalog.MODELS.map { Row(it.id, false) } + Row(ModelCatalog.VOICE_ID, true)
+        adapter = RowsAdapter(rows)
         binding.modelsRecycler.layoutManager = LinearLayoutManager(this)
         binding.modelsRecycler.adapter = adapter
+
+        lifecycleScope.launch {
+            DownloadBus.state.collect { state ->
+                lastBusState = state
+                adapter.notifyDataSetChanged()
+                refreshStorage()
+            }
+        }
         refreshStorage()
     }
 
@@ -67,11 +67,11 @@ class ModelsActivity : AppCompatActivity() {
     }
 
     private fun refreshStorage() {
-        val used = modelManager.modelsStorageUsed()
         binding.storageText.text =
-            "On-device models use ${ModelCatalog.formatSize(used)} of storage. " +
+            "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())}. " +
                 "This phone has ${ModelCatalog.formatSize(deviceRamBytes())} RAM - " +
-                "recommended: ${deviceTier?.paramsLabel ?: ""} models."
+                "recommended: ${ModelCatalog.modelById(recommendedId)?.displayName}. " +
+                "One model works with all characters."
     }
 
     private fun deviceRamBytes(): Long {
@@ -81,69 +81,21 @@ class ModelsActivity : AppCompatActivity() {
         return info.totalMem
     }
 
-    private fun startDownload(row: Row, position: Int) {
-        if (activeDownload != null) {
-            Toast.makeText(this, "One download at a time", Toast.LENGTH_SHORT).show()
-            return
-        }
-        activeDownload = row.key
-        adapter.notifyItemChanged(position)
-        val holder =
-            binding.modelsRecycler.findViewHolderForAdapterPosition(position) as? ModelRowsAdapter.VH
-
-        lifecycleScope.launch {
-            try {
-                modelManager.download(row.persona, row.tier) { done, total ->
-                    runOnUiThread {
-                        holder?.progress?.visibility = View.VISIBLE
-                        holder?.progress?.progress = ((done * 1000L) / total).toInt()
-                        holder?.description?.text =
-                            "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)}"
-                    }
-                }
-                runOnUiThread {
-                    Toast.makeText(
-                        this@ModelsActivity,
-                        "${ModelCatalog.displayName(row.persona, row.tier)} downloaded ✓",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            } catch (e: Exception) {
-                runOnUiThread {
-                    AlertDialog.Builder(this@ModelsActivity)
-                        .setTitle("Download failed")
-                        .setMessage(
-                            "Could not download the model (${e.javaClass.simpleName}).\n" +
-                                "Check your internet connection and free storage, then try again."
-                        )
-                        .setPositiveButton("OK", null)
-                        .show()
-                }
-            } finally {
-                activeDownload = null
-                runOnUiThread {
-                    adapter.notifyItemChanged(position)
-                    refreshStorage()
-                }
-            }
-        }
-    }
-
-    private fun confirmDelete(row: Row, position: Int) {
+    private fun confirmDelete(row: Row) {
         AlertDialog.Builder(this)
-            .setTitle("Delete ${ModelCatalog.displayName(row.persona, row.tier)}?")
-            .setMessage("This frees ${ModelCatalog.formatSize(row.tier.totalBytes)} of storage. You can download it again anytime.")
+            .setTitle("Delete ${modelManager.targetLabel(row.targetId)}?")
+            .setMessage("This frees ${ModelCatalog.formatSize(modelManager.targetTotalBytes(row.targetId))} of storage. You can download it again anytime.")
             .setPositiveButton("Delete") { _, _ ->
-                modelManager.deleteModel(row.persona, row.tier)
-                adapter.notifyItemChanged(position)
+                modelManager.deleteTarget(row.targetId)
+                adapter.notifyDataSetChanged()
                 refreshStorage()
             }
             .setNegativeButton("Cancel", null)
             .show()
     }
 
-    inner class ModelRowsAdapter(private val rows: List<Row>) :
-        RecyclerView.Adapter<ModelRowsAdapter.VH>() {
+    inner class RowsAdapter(private val rows: List<Row>) :
+        RecyclerView.Adapter<RowsAdapter.VH>() {
 
         inner class VH(view: View) : RecyclerView.ViewHolder(view) {
             val name: TextView = view.findViewById(R.id.modelName)
@@ -152,6 +104,7 @@ class ModelsActivity : AppCompatActivity() {
             val description: TextView = view.findViewById(R.id.modelDescription)
             val progress: ProgressBar = view.findViewById(R.id.modelProgress)
             val button: Button = view.findViewById(R.id.modelButton)
+            val activeButton: Button = view.findViewById(R.id.modelActiveButton)
         }
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
@@ -164,49 +117,66 @@ class ModelsActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(holder: VH, position: Int) {
             val row = rows[position]
-            holder.name.text =
-                "${row.persona.displayName} · ${ModelCatalog.displayName(row.persona, row.tier)}"
-            holder.size.text = ModelCatalog.formatSize(row.tier.totalBytes)
-            holder.badge.visibility =
-                if (row.tier.id == deviceTier?.id) View.VISIBLE else View.GONE
+            val downloaded = modelManager.isDownloaded(row.targetId)
+            val bus = lastBusState
+            val running = bus?.targetId == row.targetId && bus.status == DownloadBus.Status.RUNNING
 
-            val downloaded = modelManager.isDownloaded(row.persona, row.tier)
-            val downloading = activeDownload == row.key
+            if (row.isVoice) {
+                holder.name.text = ModelCatalog.VOICE_NAME
+                holder.size.text = ModelCatalog.formatSize(ModelCatalog.VOICE_TOTAL_BYTES)
+                holder.badge.visibility = View.GONE
+                holder.activeButton.visibility = View.GONE
+                holder.description.text = when {
+                    running -> "Downloading HD voice…"
+                    downloaded -> "Downloaded ✓ Neural on-device voice for Arabic replies (used instead of Android voices)."
+                    else -> "A natural neural voice that runs fully on-device - replaces the stock Android voice for Arabic."
+                }
+            } else {
+                val model = ModelCatalog.modelById(row.targetId)!!
+                holder.name.text = model.displayName
+                holder.size.text = ModelCatalog.formatSize(model.totalBytes)
+                holder.badge.visibility =
+                    if (model.id == recommendedId) View.VISIBLE else View.GONE
+                val isActive = prefs.activeModelId == model.id
+                holder.activeButton.visibility = if (downloaded) View.VISIBLE else View.GONE
+                holder.activeButton.text = if (isActive) "Active ✓" else "Set active"
+                holder.activeButton.isEnabled = !isActive
+                holder.description.text = when {
+                    running -> "Downloading… keeps going even if you leave this screen."
+                    downloaded && isActive -> "Downloaded ✓ and ACTIVE - this model answers every character."
+                    downloaded -> "Downloaded ✓ ${model.quant} · tap \"Set active\" to use it with all characters."
+                    else -> "${model.quant} · recommended for ${model.ramLabel} · one model works with all characters"
+                }
+                holder.activeButton.setOnClickListener {
+                    prefs.activeModelId = model.id
+                    notifyDataSetChanged()
+                }
+            }
 
             when {
-                downloading -> {
+                running && bus != null -> {
                     holder.progress.visibility = View.VISIBLE
-                    holder.description.text =
-                        "Downloading ${row.tier.paramsLabel} · ${row.tier.ramLabel}…"
-                    holder.button.text = "Downloading…"
-                    holder.button.isEnabled = false
+                    holder.progress.progress =
+                        ((bus.bytesDone * 1000L) / maxOf(bus.bytesTotal, 1)).toInt()
+                    holder.button.text = "Cancel"
+                    holder.button.isEnabled = true
+                    holder.button.setOnClickListener { DownloadService.cancel(this@ModelsActivity) }
                 }
                 downloaded -> {
                     holder.progress.visibility = View.VISIBLE
                     holder.progress.progress = 1000
-                    holder.description.text =
-                        "Downloaded ✓ ${row.tier.paramsLabel} · recommended for ${row.tier.ramLabel}"
                     holder.button.text = "Delete"
                     holder.button.isEnabled = true
+                    holder.button.setOnClickListener { confirmDelete(row) }
                 }
                 else -> {
                     holder.progress.visibility = View.GONE
-                    holder.description.text =
-                        "${row.tier.paramsLabel} tier · for ${row.tier.ramLabel} · " +
-                            if (row.persona == Persona.ALPHA) "code expert model"
-                            else "general chat model"
-                    holder.button.text = "Download"
-                    holder.button.isEnabled = activeDownload == null
-                }
-            }
-
-            holder.button.setOnClickListener {
-                val pos = holder.bindingAdapterPosition
-                if (pos == RecyclerView.NO_POSITION) return@setOnClickListener
-                if (modelManager.isDownloaded(row.persona, row.tier)) {
-                    confirmDelete(row, pos)
-                } else {
-                    startDownload(row, pos)
+                    holder.button.text = if (DownloadBus.isBusy()) "Queue" else "Download"
+                    holder.button.isEnabled = true
+                    holder.button.setOnClickListener {
+                        DownloadService.start(this@ModelsActivity, row.targetId)
+                        notifyDataSetChanged()
+                    }
                 }
             }
         }

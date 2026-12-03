@@ -55,6 +55,26 @@ class Prefs(context: Context) {
         get() = sp.getBoolean(KEY_PERMS_ASKED, false)
         set(value) = sp.edit().putBoolean(KEY_PERMS_ASKED, value).apply()
 
+    /** The chat model the user picked in the Models tab (m0..m3), or null. */
+    var activeModelId: String?
+        get() = sp.getString(KEY_ACTIVE_MODEL, null)
+        set(value) = sp.edit().putString(KEY_ACTIVE_MODEL, value).apply()
+
+    /** Use the downloaded HD neural voice for Arabic replies. */
+    var neuralVoiceEnabled: Boolean
+        get() = sp.getBoolean(KEY_NEURAL_VOICE, true)
+        set(value) = sp.edit().putBoolean(KEY_NEURAL_VOICE, value).apply()
+
+    /** Background listening mode (foreground service). */
+    var backgroundListening: Boolean
+        get() = sp.getBoolean(KEY_BG_LISTENING, false)
+        set(value) = sp.edit().putBoolean(KEY_BG_LISTENING, value).apply()
+
+    /** Persona used by the background listener. */
+    var backgroundPersona: String
+        get() = sp.getString(KEY_BG_PERSONA, "KITTY") ?: "KITTY"
+        set(value) = sp.edit().putString(KEY_BG_PERSONA, value).apply()
+
     // ---- downloaded models ----
 
     fun isModelDownloaded(key: String): Boolean =
@@ -91,6 +111,10 @@ class Prefs(context: Context) {
         private const val KEY_THREADS = "gen_threads"
         private const val KEY_TEMPERATURE = "gen_temperature"
         private const val KEY_PERMS_ASKED = "permissions_asked"
+        private const val KEY_ACTIVE_MODEL = "active_model_id"
+        private const val KEY_NEURAL_VOICE = "neural_voice_enabled"
+        private const val KEY_BG_LISTENING = "background_listening"
+        private const val KEY_BG_PERSONA = "background_persona"
         private const val KEY_MODELS = "downloaded_models"
         private const val KEY_CHAT_PREFIX = "chat_history_"
 

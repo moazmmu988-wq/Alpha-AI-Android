@@ -9,7 +9,6 @@ import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
 import android.view.Gravity
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -26,7 +25,6 @@ import dev.ffmpegkit.llama.LlamaConfig
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.Locale
 
 class ChatActivity : AppCompatActivity() {
 
@@ -38,12 +36,12 @@ class ChatActivity : AppCompatActivity() {
     private val adapter = ChatAdapter()
 
     private var persona: Persona = Persona.KITTY
-    private var tier: ModelCatalog.Tier? = null
     private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
     private var listening = false
     private var askedAboutModel = false
+    private var downloadDialog: AlertDialog? = null
+    private var downloadProgress: ProgressBar? = null
+    private var downloadStatus: TextView? = null
 
     private var pendingRetryText: String? = null
     private var pendingPermission: String? = null
@@ -78,7 +76,6 @@ class ChatActivity : AppCompatActivity() {
         persona = intent.getStringExtra(EXTRA_PERSONA)
             ?.let { name -> Persona.values().firstOrNull { it.name == name } }
             ?: Persona.KITTY
-        tier = ModelCatalog.tierForRam(deviceRamBytes())
 
         binding.personaName.text = persona.displayName
         binding.personaAvatar.setImageResource(persona.avatarRes)
@@ -92,13 +89,13 @@ class ChatActivity : AppCompatActivity() {
             LinearLayoutManager(this).apply { stackFromEnd = true }
         binding.chatRecycler.adapter = adapter
 
-        initTts()
+        VoiceManager.init(this)
         initSpeechRecognizer()
         updateTtsIcon()
 
         binding.ttsToggle.setOnClickListener {
             prefs.ttsEnabled = !prefs.ttsEnabled
-            if (!prefs.ttsEnabled) tts?.stop()
+            if (!prefs.ttsEnabled) VoiceManager.stop()
             updateTtsIcon()
         }
 
@@ -112,7 +109,6 @@ class ChatActivity : AppCompatActivity() {
 
         binding.micButton.setOnClickListener { onMicClicked() }
 
-        // Restore previous conversation with this character
         restoreHistory()
 
         if (adapter.itemCount == 0) {
@@ -123,8 +119,8 @@ class ChatActivity : AppCompatActivity() {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
         }
 
-        // Offer the on-device model the first time a character is opened
         binding.messageInput.postDelayed({ maybeOfferModelDownload() }, 600)
+        observeDownloads()
     }
 
     override fun onResume() {
@@ -135,60 +131,64 @@ class ChatActivity : AppCompatActivity() {
     // ---------- personas / greeting ----------
 
     private fun greeting(): String = when (persona) {
-        Persona.STACY -> "Hi! I'm Stacy, your teacher for every school subject, in every language of Egypt. أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية وبكل لغات مصر 📚"
-        Persona.ALPHA -> "Alpha here, your programming expert. Send me code, bugs or ideas. أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻"
-        Persona.NEXUS -> "Nexus online. Science and math, solved step by step. أنا نيكسوس، خبير العلوم والرياضيات - هنحل أي مسألة خطوة بخطوة 🧮"
-        Persona.KITTY -> "Meow! I'm Kitty, here for fun chats and jokes - but always with correct facts. مياو! أنا كيتي، للكلام العادي والهزار، بس معلوماتي مظبوطة 🐾"
+        Persona.STACY -> "أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية - علوم ورياضيات وكل حاجة - وبكل لغات مصر 📚 Hi! I'm Stacy, your teacher for every school subject."
+        Persona.ALPHA -> "أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻 Alpha here, your programming expert."
+        Persona.NEXUS -> "أنا نيكسوس، خبير التكنولوجيا والأجهزة - موبايلات، كمبيوتر، تطبيقات، ونصايح شراء 📱 Nexus online, your tech and gadgets expert."
+        Persona.KITTY -> "مياو! أنا كيتي، للكلام العادي والهزار - بس معلوماتي مظبوطة 🐾 Meow! I'm Kitty, here for fun chats and correct facts."
     }
 
     private fun refreshModelStatus() {
-        val downloaded = modelManager.downloadedTier(persona)
+        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
         binding.personaStatus.text = when {
-            downloaded != null -> "On-device: ${ModelCatalog.displayName(persona, downloaded)} ✓"
+            model != null -> "On-device: ${model.displayName} ✓"
             prefs.apiKey.isNotBlank() -> "Cloud AI · tap for offline model"
             else -> "Tap to download offline model"
         }
         binding.personaStatus.setTextColor(
             ContextCompat.getColor(
                 this,
-                if (downloaded != null) android.R.color.holo_green_dark else R.color.text_secondary
+                if (model != null) android.R.color.holo_green_dark else R.color.text_secondary
             )
         )
     }
 
-    // ---------- model download ----------
+    // ---------- model download (via background service) ----------
 
     private fun maybeOfferModelDownload() {
         if (askedAboutModel) return
-        val currentTier = tier ?: return
-        if (modelManager.isDownloaded(persona, currentTier)) return
+        if (modelManager.activeModel() != null || modelManager.anyDownloadedModel() != null) return
         askedAboutModel = true
 
-        val modelName = ModelCatalog.displayName(persona, currentTier)
-        val size = ModelCatalog.formatSize(currentTier.totalBytes)
+        val recommended = ModelCatalog.recommendedFor(deviceRamBytes())
+        val size = ModelCatalog.formatSize(recommended.totalBytes)
         AlertDialog.Builder(this)
-            .setTitle("Download $modelName?")
+            .setTitle("Download ${recommended.displayName}?")
             .setMessage(
-                "To chat with ${persona.displayName} fully offline, the app downloads an " +
-                    "on-device AI model from Hugging Face.\n\n" +
-                    "Model: $modelName\n" +
+                "To chat fully offline, Alpha AI downloads one on-device model " +
+                    "from Hugging Face. It works with every character.\n\n" +
+                    "Model: ${recommended.displayName} (${recommended.quant})\n" +
                     "Size: $size\n" +
-                    "Recommended for: ${currentTier.ramLabel}\n\n" +
-                    "Download over Wi-Fi. You can also manage models anytime from the Models tab."
+                    "Recommended for: ${recommended.ramLabel}\n\n" +
+                    "The download keeps running in the background even if you " +
+                    "leave the app, and resumes if it gets interrupted. " +
+                    "Manage everything in the Models tab."
             )
-            .setPositiveButton("Download") { _, _ -> startModelDownload(currentTier) }
+            .setPositiveButton("Download") { _, _ ->
+                DownloadService.start(this, recommended.id)
+                showDownloadProgressDialog(recommended.id)
+            }
             .setNeutralButton("Not now", null)
             .show()
     }
 
-    private fun startModelDownload(currentTier: ModelCatalog.Tier) {
+    private fun showDownloadProgressDialog(targetId: String) {
         val density = resources.displayMetrics.density
         fun dp(v: Int) = (v * density).toInt()
 
-        val progressBar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
+        val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
         }
-        val statusText = TextView(this).apply {
+        val status = TextView(this).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(12), 0, 0)
             textSize = 13f
@@ -196,78 +196,61 @@ class ChatActivity : AppCompatActivity() {
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), 0)
-            addView(progressBar)
-            addView(statusText)
+            addView(bar)
+            addView(status)
         }
-        val dialog = AlertDialog.Builder(this)
-            .setTitle("Downloading ${ModelCatalog.displayName(persona, currentTier)}")
+        downloadProgress = bar
+        downloadStatus = status
+        downloadDialog = AlertDialog.Builder(this)
+            .setTitle("Downloading ${modelManager.targetLabel(targetId)}")
             .setView(container)
-            .setNegativeButton("Cancel") { _, _ -> downloadCancelled = true }
+            .setNegativeButton("Hide", null)
+            .setNeutralButton("Cancel download") { _, _ -> DownloadService.cancel(this) }
             .setCancelable(false)
             .create()
-        downloadCancelled = false
-        dialog.show()
+        downloadDialog?.show()
+    }
 
-        val total = currentTier.totalBytes
+    private fun observeDownloads() {
         lifecycleScope.launch {
-            try {
-                modelManager.download(persona, currentTier) { done, totalBytes ->
-                    if (downloadCancelled) throw ModelDownloadException("cancelled")
-                    runOnUiThread {
-                        if (dialog.isShowing) {
-                            progressBar.progress = ((done * 1000L) / totalBytes).toInt()
-                            statusText.text =
-                                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(totalBytes)}" +
-                                    " (${(done * 100 / totalBytes)}%)"
+            DownloadBus.state.collect { state ->
+                if (state == null) return@collect
+                if (downloadDialog?.isShowing == true) {
+                    downloadProgress?.progress =
+                        ((state.bytesDone * 1000L) / maxOf(state.bytesTotal, 1)).toInt()
+                    downloadStatus?.text =
+                        "${ModelCatalog.formatSize(state.bytesDone)} / " +
+                            "${ModelCatalog.formatSize(state.bytesTotal)} " +
+                            "(${(state.bytesDone * 100 / maxOf(state.bytesTotal, 1))}%)"
+                }
+                when (state.status) {
+                    DownloadBus.Status.DONE -> {
+                        downloadDialog?.dismiss()
+                        if (state.targetId != ModelCatalog.VOICE_ID) {
+                            if (prefs.activeModelId == null) prefs.activeModelId = state.targetId
+                            addAiMessage("✅ ${state.label} اتم التحميل! دلوقتي أقدر أرد عليك من غير نت 🎉")
+                        } else {
+                            addAiMessage("✅ الصوت الجديد اتم تحميله! جربني دلوقتي 🎙️")
                         }
+                        refreshModelStatus()
                     }
-                }
-                if (downloadCancelled) {
-                    runCatching { modelManager.deleteModel(persona, currentTier) }
-                    dialog.dismiss()
-                    addAiMessage("Download cancelled. ألغيت التحميل - تقدر تجرب تاني من تاب Models.")
-                } else {
-                    dialog.dismiss()
-                    addAiMessage("✅ ${ModelCatalog.displayName(persona, currentTier)} downloaded! Now ${persona.displayName} works fully offline. اتم التحميل، دلوقتي أقدر أرد عليك من غير نت 🎉")
-                    refreshModelStatus()
-                }
-            } catch (e: Exception) {
-                dialog.dismiss()
-                if (downloadCancelled) {
-                    runCatching { modelManager.deleteModel(persona, currentTier) }
-                    addAiMessage("Download cancelled.")
-                } else {
-                    addAiMessage(
-                        "Model download failed (${e.javaClass.simpleName}). Check your " +
-                            "connection and free storage, then try again from the Models tab. " +
-                            "التحميل فشل - اتأكد من النت والمساحة وجرب تاني."
-                    )
+                    DownloadBus.Status.ERROR -> {
+                        downloadDialog?.dismiss()
+                        addAiMessage(
+                            "التحميل فشل - اتأكد من النت والمساحة وجرب تاني من تاب Models. " +
+                                "(Download failed: ${state.error ?: "unknown"})"
+                        )
+                    }
+                    DownloadBus.Status.CANCELLED -> {
+                        downloadDialog?.dismiss()
+                    }
+                    DownloadBus.Status.RUNNING -> Unit
                 }
             }
         }
     }
 
-    // ---------- voice ----------
-
-    private fun initTts() {
-        tts = TextToSpeech(this) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-        }
-    }
-
-    private fun speak(text: String) {
-        if (!prefs.ttsEnabled || !ttsReady) return
-        val engine = tts ?: return
-        engine.language = if (text.any { it in '\u0600'..'\u06FF' }) {
-            Locale("ar", "EG")
-        } else {
-            Locale.US
-        }
-        // Each character has its own voice
-        engine.setPitch(persona.voicePitch)
-        engine.setSpeechRate(persona.voiceRate)
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "alpha_reply")
-    }
+    // ---------- voice input ----------
 
     private fun initSpeechRecognizer() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
@@ -382,15 +365,15 @@ class ChatActivity : AppCompatActivity() {
             return
         }
 
-        val localTier = modelManager.downloadedTier(persona)
-        if (prefs.preferLocal && localTier != null) {
-            chatLocally(text, localTier)
+        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
+        if (prefs.preferLocal && model != null) {
+            chatLocally(text, model)
         } else {
             chatWithApi()
         }
     }
 
-    private fun chatLocally(text: String, localTier: ModelCatalog.Tier) {
+    private fun chatLocally(text: String, model: ModelCatalog.LocalModel) {
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns().dropLast(1).takeLast(6)
@@ -405,31 +388,28 @@ class ChatActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             try {
-                val modelFile = modelManager.modelEntryFile(persona, localTier)
-                val model = LlmEngine.ensureLoaded(
-                    modelFile.absolutePath,
+                val llm = LlmEngine.ensureLoaded(
+                    modelManager.modelFile(model.id).absolutePath,
                     LlamaConfig(
-                        contextSize = minOf(prefs.genContextSize, localTier.contextSize),
+                        contextSize = minOf(prefs.genContextSize, model.contextSize),
                         threads = prefs.genThreads,
                         temperature = prefs.genTemperature
                     )
                 )
+                // The model is shared; the character comes from its system prompt.
                 val reply = LlmEngine.complete(
-                    model, prompt, persona.systemPrompt, prefs.genMaxTokens
+                    llm, prompt, persona.systemPrompt, prefs.genMaxTokens
                 )
                 adapter.removeLastIfTyping()
                 addAiMessage(
-                    reply.ifBlank {
-                        "(empty reply - try rephrasing) جرّب تعيد صياغة السؤال."
-                    }
+                    reply.ifBlank { "(empty reply - جرّب تعيد صياغة السؤال)" },
+                    speak = true
                 )
-                speak(adapter.lastText())
             } catch (e: Exception) {
                 adapter.removeLastIfTyping()
                 addAiMessage(
-                    "Local model error (${e.javaClass.simpleName}). If this keeps " +
-                        "happening, try a smaller model from the Models tab or use the " +
-                        "cloud API. حصل خطأ في النموذج المحلي."
+                    "حصل خطأ في النموذج المحلي (${e.javaClass.simpleName}). جرب نموذج " +
+                        "أصغر من تاب Models أو استخدم الـ cloud API."
                 )
             }
             persistHistory()
@@ -443,11 +423,15 @@ class ChatActivity : AppCompatActivity() {
         lifecycleScope.launch {
             val reply = aiClient.chat(history, persona.systemPrompt)
             adapter.removeLastIfTyping()
-            addAiMessage(reply)
-            speak(reply)
+            addAiMessage(reply, speak = true)
             persistHistory()
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         }
+    }
+
+    private fun speak(text: String) {
+        if (!prefs.ttsEnabled) return
+        VoiceManager.speak(this, text, persona, persona.voiceRate, persona.voicePitch)
     }
 
     private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {
@@ -500,16 +484,11 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         speechRecognizer?.destroy()
-        tts?.stop()
-        tts?.shutdown()
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_PERSONA = "extra_persona"
         const val EXTRA_START_VOICE = "extra_start_voice"
-
-        @Volatile
-        private var downloadCancelled = false
     }
 }

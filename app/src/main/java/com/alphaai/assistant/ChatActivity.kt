@@ -949,7 +949,7 @@ class ChatActivity : AppCompatActivity() {
                     )
                     speak(spoken)
                     if (lastInputWasVoice) {
-                        VoiceSession.record(this, lastUserText.orEmpty(), spoken)
+                        VoiceSession.record(this@ChatActivity, lastUserText.orEmpty(), spoken)
                     }
                     buildFollowups(spoken)
                     if (risky.isNotEmpty()) confirmThenExecute(risky)

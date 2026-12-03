@@ -380,11 +380,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("hands_free", false)
         set(value) = sp.edit().putBoolean("hands_free", value).apply()
 
-    /** Listen for the wake word while idle. */
-    var wakeWordEnabled: Boolean
-        get() = sp.getBoolean("wake_word_on", false)
-        set(value) = sp.edit().putBoolean("wake_word_on", value).apply()
-
     var wakeWord: String
         get() = sp.getString("wake_word", "يا كيتي") ?: "يا كيتي"
         set(value) = sp.edit().putString("wake_word", value).apply()

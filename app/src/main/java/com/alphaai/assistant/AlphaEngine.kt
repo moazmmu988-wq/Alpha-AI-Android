@@ -206,11 +206,21 @@ object AlphaEngine {
             "long" -> 1.5f
             else -> 1f
         }
-        val maxTokens = (when {
+        val maxTokensRaw = when {
             quick -> 160
             tiny -> prefs.genMaxTokens.coerceAtMost(256)
             else -> prefs.genMaxTokens
-        } * lengthFactor).toInt().coerceIn(64, 1024)
+        }
+        val maxTokens = (maxTokensRaw * lengthFactor).toInt().coerceIn(64, 1024)
+        // The prompt must fit the context window. Arabic runs ~2.5 characters
+        // per token here; if prompt + answer do not fit, llama.cpp drops or
+        // mangles tokens and the reply comes out as mojibake.
+        val promptTokens = (prompt.length + system.length) / 2 + 32
+        val neededCtx = promptTokens + maxTokens + 96
+        if (neededCtx > effectiveContextSize(safe, prefs, context)) {
+            prefs.genContextSize = neededCtx.coerceAtMost(safe.contextSize)
+            LlmEngine.release() // reload with the bigger window
+        }
         var raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
         // Small models sometimes answer an Arabic question in English, or with
         // a stock refusal. One cheap retry with an explicit instruction fixes
@@ -224,6 +234,17 @@ object AlphaEngine {
                 }.getOrNull()
                 if (!retry.isNullOrBlank() && arabicRatio(retry) > arabicRatio(raw)) raw = retry
             }
+        }
+        // Mojibake / token-soup detector: a real answer is mostly letters.
+        if (looksLikeGarbage(raw)) {
+            val retrySystem = system + "\n\nاكتب ردك بالعربي المصري بكلام مفهوم وقصير."
+            val retry = runCatching {
+                runWithRetry(modelManager, safe, prompt, retrySystem, prefs, maxTokens)
+            }.getOrNull()
+            raw = if (!retry.isNullOrBlank() && !looksLikeGarbage(retry)) retry
+            else if (arabicRatio(userText) > 0.4f)
+                "معلش، الرد اتلخبط من الموديل. جرب تسأل تاني أو قصّر سؤالك."
+            else "Sorry, that answer came out garbled. Please try again."
         }
         // An empty answer is a failure, not a reply: one more try.
         if (raw.isBlank()) {
@@ -347,6 +368,20 @@ object AlphaEngine {
         if (letters == 0) return 0f
         val arabic = text.count { it in '\u0600'..'\u06FF' }
         return arabic.toFloat() / letters
+    }
+
+    /**
+     * True when a reply is not real text: too few letters, too many symbols,
+     * or the token-soup signature (no run of three letters at all).
+     */
+    private fun looksLikeGarbage(text: String): Boolean {
+        val trimmed = text.trim()
+        if (trimmed.isEmpty()) return true
+        val letters = trimmed.count { it.isLetter() }
+        val visible = trimmed.count { !it.isWhitespace() }
+        if (visible == 0) return true
+        if (letters.toFloat() / visible < 0.45f) return true
+        return !trimmed.contains(Regex("[\\p{L}]{3,}"))
     }
 
     /** Stock English non-answers small models fall back to. */
@@ -618,6 +653,18 @@ object AlphaEngine {
     fun executeActions(context: Context, actions: List<Action>): List<String> {
         val commands = CommandProcessor(context)
         return actions.map { action ->
+            // Never let one action's failure take the app down
+            runCatching { executeOne(context, commands, action) }
+                .getOrElse { "⚠️ مقدرتش أنفذ ${action.verb} 🙏" }
+        }
+    }
+
+    private fun executeOne(
+        context: Context,
+        commands: CommandProcessor,
+        action: Action
+    ): String {
+        CrashLogger.breadcrumb(context, "action:" + action.verb)
             val commandText = when (action.verb) {
                 "open" -> "open ${action.arg}"
                 "call" -> "call ${action.arg}"
@@ -638,9 +685,10 @@ object AlphaEngine {
                 "scroll_up" -> "scroll up"
                 else -> action.verb
             }
-            val result = commands.process(commandText)
-            if (result.handled) "✅ ${result.reply}" else "⚠️ ${result.reply.ifBlank { action.verb }}"
-        }
+        val result = commands.process(commandText)
+        CrashLogger.clearBreadcrumb(context)
+        return if (result.handled) "✅ ${result.reply}"
+        else "⚠️ ${result.reply.ifBlank { action.verb }}"
     }
 
     fun unload() = LlmEngine.release()

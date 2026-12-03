@@ -31,7 +31,18 @@ class CommandProcessor(private val context: Context) {
         val retryText: String? = null
     )
 
-    fun process(rawInput: String): Result {
+    fun process(rawInput: String): Result = try {
+        processUnsafe(rawInput)
+    } catch (e: Throwable) {
+        // A command must never take the app down: report and carry on.
+        Result(
+            true,
+            if (isArabic(rawInput)) "مقدرتش أنفذ الأمر ده 🙏"
+            else "I couldn't run that command 🙏"
+        )
+    }
+
+    private fun processUnsafe(rawInput: String): Result {
         val raw = rawInput.trim()
         if (raw.isEmpty()) return Result(false, "")
         val ar = isArabic(raw)
@@ -619,11 +630,7 @@ class CommandProcessor(private val context: Context) {
                 @Suppress("DEPRECATION")
                 pm.getInstalledApplications(0)
             }
-            val match = apps.firstOrNull { app ->
-                val label = pm.getApplicationLabel(app).toString()
-                pm.getLaunchIntentForPackage(app.packageName) != null &&
-                    label.lowercase(Locale.US).contains(query.lowercase(Locale.US))
-            }
+            val match = findBestApp(pm, apps, query)
             if (match == null) {
                 Result(true, if (ar) "مش لاقي تطبيق اسمه \"$query\" على الموبايل" else "I can't find an app called \"$query\"")
             } else {
@@ -637,6 +644,83 @@ class CommandProcessor(private val context: Context) {
             Result(true, if (ar) "حصلت مشكلة وأنا بفتح التطبيق" else "Something went wrong opening the app")
         }
     }
+
+    /**
+     * Arabic-aware fuzzy app matching: "واتس" must find WhatsApp and "يوتيوب"
+     * must find YouTube. Exact label equality fails on all of those, so
+     * labels, package names and a small alias table are normalised and
+     * compared by containment, then by edit distance.
+     */
+    private fun findBestApp(
+        pm: PackageManager,
+        apps: List<android.content.pm.ApplicationInfo>,
+        queryRaw: String
+    ): android.content.pm.ApplicationInfo? {
+        val query = normalizeArabic(queryRaw)
+        if (query.isBlank()) return null
+        val launchable = apps.filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+        APP_ALIASES.forEach { (pkgPart, aliases) ->
+            if (aliases.any { normalizeArabic(it) == query }) {
+                launchable.firstOrNull { it.packageName.contains(pkgPart, ignoreCase = true) }
+                    ?.let { return it }
+            }
+        }
+        launchable.firstOrNull { app ->
+            val label = normalizeArabic(pm.getApplicationLabel(app).toString())
+            label.contains(query) || app.packageName.contains(query, ignoreCase = true)
+        }?.let { return it }
+        return launchable
+            .map { it to normalizeArabic(pm.getApplicationLabel(it).toString()) }
+            .filter { (_, label) -> label.isNotBlank() }
+            .minByOrNull { (_, label) -> editDistance(label.take(query.length + 2), query) }
+            ?.takeIf { (_, label) -> editDistance(label.take(query.length + 2), query) <= 2 }
+            ?.first
+    }
+
+    /** Drops Arabic diacritics and unifies alef/ya/ta-marbuta variants. */
+    private fun normalizeArabic(text: String): String =
+        text.lowercase(Locale.US)
+            .replace(Regex("[\\u064B-\\u0652]"), "")
+            .replace('\u0623', '\u0627').replace('\u0625', '\u0627').replace('\u0622', '\u0627')
+            .replace('\u0649', '\u064A').replace('\u0629', '\u0647')
+            .replace(Regex("[^\\p{L}\\p{N}]+"), "")
+            .trim()
+
+    private fun editDistance(a: String, b: String): Int {
+        if (a == b) return 0
+        if (a.isEmpty()) return b.length
+        if (b.isEmpty()) return a.length
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1)
+            cur[0] = i
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(cur[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost)
+            }
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
+    private val APP_ALIASES: Map<String, List<String>> = mapOf(
+        "whatsapp" to listOf("واتس", "واتساب", "وتس", "whatsapp", "whats app"),
+        "facebook" to listOf("فيسبوك", "فيس", "facebook"),
+        "instagram" to listOf("انستجرام", "انستا", "انستقرام", "instagram", "insta"),
+        "youtube" to listOf("يوتيوب", "youtube"),
+        "telegram" to listOf("تليجرام", "تلجرام", "تيليجرام", "telegram"),
+        "tiktok" to listOf("تيك توك", "تيكتوك", "tiktok"),
+        "twitter" to listOf("تويتر", "twitter"),
+        "com.google.android.gm" to listOf("جيميل", "gmail", "ايميل"),
+        "chrome" to listOf("كروم", "المتصفح", "chrome"),
+        "maps" to listOf("خرايط", "الخرايط", "maps"),
+        "camera" to listOf("كاميرا", "الكاميرا", "camera"),
+        "settings" to listOf("الاعدادات", "اعدادات", "settings"),
+        "dialer" to listOf("التليفون", "phone", "dialer"),
+        "mms" to listOf("الرسايل", "رسايل", "messages", "sms"),
+        "spotify" to listOf("سبوتيفاي", "spotify"),
+        "photos" to listOf("الصور", "photos", "gallery")
+    )
 
     private fun callContact(targetRaw: String, original: String, ar: Boolean): Result {
         val target = targetRaw.trim()

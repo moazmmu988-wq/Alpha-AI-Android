@@ -27,11 +27,19 @@ object AccessibilityController {
     fun lockScreen(): Boolean = global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN)
     fun takeScreenshot(): Boolean = global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)
 
-    private fun global(action: Int): Boolean =
+    /**
+     * Every dispatch goes through here and can never throw: a service that was
+     * revoked mid-session throws from inside the framework, which used to take
+     * the whole app down.
+     */
+    private fun global(action: Int): Boolean = runCatching {
         service?.performGlobalAction(action) ?: false
+    }.getOrDefault(false)
 
     /** Types [text] into the currently focused input field. */
-    fun typeText(text: String): Boolean {
+    fun typeText(text: String): Boolean = runCatching { typeTextUnsafe(text) }.getOrDefault(false)
+
+    private fun typeTextUnsafe(text: String): Boolean {
         val root = service?.rootInActiveWindow ?: return false
         val focused = root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) ?: return false
         val args = Bundle().apply {
@@ -42,7 +50,10 @@ object AccessibilityController {
 
     fun tap(x: Float, y: Float): Boolean = swipe(x, y, x, y, 80)
 
-    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
+    fun swipe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean =
+        runCatching { swipeUnsafe(x1, y1, x2, y2, durationMs) }.getOrDefault(false)
+
+    private fun swipeUnsafe(x1: Float, y1: Float, x2: Float, y2: Float, durationMs: Long): Boolean {
         val svc = service ?: return false
         val path = Path().apply {
             moveTo(x1, y1)
@@ -54,7 +65,9 @@ object AccessibilityController {
         return svc.dispatchGesture(gesture, null, null)
     }
 
-    fun scroll(forward: Boolean): Boolean {
+    fun scroll(forward: Boolean): Boolean = runCatching { scrollUnsafe(forward) }.getOrDefault(false)
+
+    private fun scrollUnsafe(forward: Boolean): Boolean {
         val svc = service ?: return false
         val dm = svc.resources.displayMetrics
         val cx = dm.widthPixels / 2f

@@ -21,6 +21,16 @@ class MainActivity : AppCompatActivity() {
     private val allPermissionsLauncher =
         registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { }
 
+    override fun onResume() {
+        super.onResume()
+        AppForeground.enter()
+    }
+
+    override fun onPause() {
+        AppForeground.leave()
+        super.onPause()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         try {

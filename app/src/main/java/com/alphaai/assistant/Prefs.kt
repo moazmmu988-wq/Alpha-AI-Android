@@ -422,6 +422,19 @@ class Prefs(context: Context) {
         get() = sp.getString("cloud_voice_name", "Kore") ?: "Kore"
         set(value) = sp.edit().putString("cloud_voice_name", value).apply()
 
+    /** The floating bubble over other apps. */
+    var bubbleEnabled: Boolean
+        get() = sp.getBoolean("bubble_on", false)
+        set(value) = sp.edit().putBoolean("bubble_on", value).apply()
+
+    var bubbleX: Int
+        get() = sp.getInt("bubble_x", 0)
+        set(value) = sp.edit().putInt("bubble_x", value).apply()
+
+    var bubbleY: Int
+        get() = sp.getInt("bubble_y", 320)
+        set(value) = sp.edit().putInt("bubble_y", value).apply()
+
     /** Utterance history as JSON, newest first, capped at 100 rows. */
     var voiceHistoryJson: String
         get() = sp.getString("voice_history", "[]") ?: "[]"

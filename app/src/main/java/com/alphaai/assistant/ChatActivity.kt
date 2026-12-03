@@ -316,6 +316,7 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        AppForeground.enter()
         refreshModelStatus()
         refreshAccessibilityBanner()
         // Entering the chat never starts recording: the mic only opens on a
@@ -1469,6 +1470,7 @@ class ChatActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        AppForeground.leave()
         VoiceBus.onUtterance = null
         VoiceBus.onPartial = null
         VoiceBus.onLevel = null

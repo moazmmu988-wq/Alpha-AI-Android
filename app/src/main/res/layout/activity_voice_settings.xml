@@ -180,6 +180,16 @@
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
 
+        <Switch
+            android:id="@+id/bubbleSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="10dp"
+            android:paddingBottom="6dp"
+            android:text="الأيقونة العائمة فوق التطبيقات"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
         <Button
             android:id="@+id/pickVoiceButton"
             android:layout_width="match_parent"

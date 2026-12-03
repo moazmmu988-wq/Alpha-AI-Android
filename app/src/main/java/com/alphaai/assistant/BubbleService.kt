@@ -1,0 +1,307 @@
+package com.alphaai.assistant
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewConfiguration
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import kotlin.math.abs
+
+/**
+ * The floating bubble, like Gemini's: an orb over other apps.
+ *
+ * It lives in a foreground service so Android does not kill it, and it only
+ * ever takes touches inside its own circle - everything else passes straight
+ * through to the app underneath.
+ */
+class BubbleService : Service() {
+
+    companion object {
+        const val CHANNEL_ID = "alpha_bubble"
+        const val NOTIFICATION_ID = 4712
+
+        @Volatile
+        var running = false
+            private set
+
+        fun start(context: Context) {
+            if (!Settings.canDrawOverlays(context)) return
+            runCatching {
+                ContextCompat.startForegroundService(
+                    context, Intent(context, BubbleService::class.java)
+                )
+            }
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, BubbleService::class.java)) }
+        }
+    }
+
+    private lateinit var windowManager: WindowManager
+    private var root: FrameLayout? = null
+    private var orb: View? = null
+    private var ring: View? = null
+    private var closeButton: ImageView? = null
+    private var params: WindowManager.LayoutParams? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var prefs: Prefs
+
+    private var pulseTask: Runnable? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this)
+        windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        running = true
+        createChannel()
+        startInForeground()
+        if (!Settings.canDrawOverlays(this)) {
+            stopSelf()
+            return
+        }
+        addBubble()
+        startPulse()
+    }
+
+    override fun onDestroy() {
+        running = false
+        stopPulse()
+        runCatching { root?.let { windowManager.removeView(it) } }
+        root = null
+        super.onDestroy()
+    }
+
+    // ---------- notification ----------
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(NotificationManager::class.java) ?: return
+        val channel = NotificationChannel(
+            CHANNEL_ID,
+            "الأيقونة العائمة",
+            NotificationManager.IMPORTANCE_MIN
+        ).apply {
+            description = "بيبان طول ما أيقونة Alpha فوق التطبيقات"
+            setShowBadge(false)
+        }
+        runCatching { manager.createNotificationChannel(channel) }
+    }
+
+    private fun startInForeground() {
+        val openIntent = PendingIntent.getActivity(
+            this,
+            3,
+            Intent(this, ChatActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val note = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle("أيقونة Alpha فوق التطبيقات")
+            .setContentText("دوس عليها تفتح الشات، وضغطة مطولة تسمع على طول.")
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setContentIntent(openIntent)
+            .build()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            startForeground(
+                NOTIFICATION_ID, note,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, note)
+        }
+    }
+
+    // ---------- the bubble ----------
+
+    private fun size(): Int = (64 * resources.displayMetrics.density).toInt()
+
+    private fun addBubble() {
+        val box = size()
+        val container = FrameLayout(this)
+        val ringView = View(this).apply {
+            background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_bubble_ring)
+        }
+        val orbView = View(this).apply {
+            background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_bubble_orb)
+        }
+        val close = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_avatar_indigo)
+            visibility = View.GONE
+        }
+        container.addView(ringView, FrameLayout.LayoutParams(box, box))
+        container.addView(orbView, FrameLayout.LayoutParams(box, box))
+        val closeSize = (22 * resources.displayMetrics.density).toInt()
+        container.addView(
+            close,
+            FrameLayout.LayoutParams(closeSize, closeSize).apply {
+                gravity = Gravity.TOP or Gravity.END
+            }
+        )
+        root = container
+        orb = orbView
+        ring = ringView
+        closeButton = close
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val screenWidth = resources.displayMetrics.widthPixels
+        val layout = WindowManager.LayoutParams(
+            box,
+            box,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.TOP or Gravity.START
+            x = prefs.bubbleX.coerceIn(0, (screenWidth - box).coerceAtLeast(0))
+            y = prefs.bubbleY.coerceIn(0, resources.displayMetrics.heightPixels / 2)
+        }
+        params = layout
+        runCatching { windowManager.addView(container, layout) }
+
+        close.setOnClickListener {
+            prefs.bubbleEnabled = false
+            stopSelf()
+        }
+
+        val slop = ViewConfiguration.get(this).scaledTouchSlop
+        var startX = 0
+        var startY = 0
+        var touchX = 0f
+        var touchY = 0f
+        var dragged = false
+        var downAt = 0L
+
+        container.setOnTouchListener { view, event ->
+            val current = params ?: return@setOnTouchListener false
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = current.x
+                    startY = current.y
+                    touchX = event.rawX
+                    touchY = event.rawY
+                    dragged = false
+                    downAt = System.currentTimeMillis()
+                    true
+                }
+
+                MotionEvent.ACTION_MOVE -> {
+                    val dx = (event.rawX - touchX).toInt()
+                    val dy = (event.rawY - touchY).toInt()
+                    if (abs(dx) > slop || abs(dy) > slop) {
+                        dragged = true
+                        closeButton?.visibility = View.VISIBLE
+                    }
+                    if (dragged) {
+                        current.x = (startX + dx).coerceAtLeast(0)
+                        current.y = (startY + dy).coerceAtLeast(0)
+                        runCatching { windowManager.updateViewLayout(view, current) }
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_UP -> {
+                    val held = System.currentTimeMillis() - downAt
+                    if (dragged) {
+                        snapToEdge(current)
+                        handler.postDelayed({ closeButton?.visibility = View.GONE }, 2500)
+                    } else if (held >= 550L) {
+                        // Long press: listen right now, from any app
+                        VoiceSession.tick(this@BubbleService, 22)
+                        VoiceService.start(this@BubbleService)
+                        prefs.handsFreeEnabled = true
+                    } else {
+                        openChat()
+                    }
+                    true
+                }
+
+                MotionEvent.ACTION_CANCEL -> {
+                    closeButton?.visibility = View.GONE
+                    true
+                }
+
+                else -> false
+            }
+        }
+    }
+
+    /** Snaps to the nearest side and remembers where he left it. */
+    private fun snapToEdge(current: WindowManager.LayoutParams) {
+        val screenWidth = resources.displayMetrics.widthPixels
+        val box = size()
+        val half = screenWidth / 2
+        current.x = if (current.x + box / 2 < half) 0 else (screenWidth - box)
+        val view = root
+        if (view != null) runCatching { windowManager.updateViewLayout(view, current) }
+        prefs.bubbleX = current.x
+        prefs.bubbleY = current.y
+    }
+
+    private fun openChat() {
+        runCatching {
+            startActivity(
+                Intent(this, ChatActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            )
+        }
+    }
+
+    // ---------- pulse ----------
+
+    private fun startPulse() {
+        stopPulse()
+        val task = object : Runnable {
+            override fun run() {
+                val listening = VoiceSession.listening
+                val view = root ?: return
+                // Stay out of our own app: the bubble over the chat is noise
+                view.visibility = if (AppForeground.visible) View.GONE else View.VISIBLE
+                val level = if (listening) VoiceSession.level else 0f
+                val ringView = ring ?: return
+                val scale = 1f + level * 0.55f
+                ringView.scaleX = scale
+                ringView.scaleY = scale
+                ringView.alpha = if (listening) 0.35f + level * 0.6f else 0.35f
+                orb?.alpha = if (listening) 0.85f + level * 0.15f else 1f
+                handler.postDelayed(this, 60)
+            }
+        }
+        pulseTask = task
+        handler.post(task)
+    }
+
+    private fun stopPulse() {
+        pulseTask?.let { handler.removeCallbacks(it) }
+        pulseTask = null
+    }
+}

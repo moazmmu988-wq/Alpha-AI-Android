@@ -103,6 +103,9 @@ class VoiceSettingsActivity : AppCompatActivity() {
         binding.bluetoothSwitch.isChecked = prefs.voiceBluetooth
         binding.bluetoothSwitch.setOnCheckedChangeListener { _, on -> prefs.voiceBluetooth = on }
 
+        binding.bubbleSwitch.isChecked = prefs.bubbleEnabled
+        binding.bubbleSwitch.setOnCheckedChangeListener { _, on -> setBubble(on) }
+
         binding.pickVoiceButton.setOnClickListener { pickVoice() }
 
         binding.testVoiceButton.setOnClickListener { testSpeak() }
@@ -167,6 +170,44 @@ class VoiceSettingsActivity : AppCompatActivity() {
             .show()
     }
 
+    /**
+     * Turning the bubble on asks for "draw over other apps" once, with the
+     * reason in plain Arabic; a refusal gets a button to the exact screen.
+     */
+    private fun setBubble(on: Boolean) {
+        prefs.bubbleEnabled = on
+        if (!on) {
+            BubbleService.stop(this)
+            return
+        }
+        if (android.provider.Settings.canDrawOverlays(this)) {
+            BubbleService.start(this)
+            return
+        }
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("محتاجة إذن الظهور فوق التطبيقات")
+            .setMessage(
+                "عشان الأيقونة تفضل فوق أي تطبيق، أندرويد بيطلب منك تسمح بخيار " +
+                    "\"الظهور فوق التطبيقات\". الإذن ده بيسمح للأيقونة تبان بس، " +
+                    "ومش بيقرا اللي مكتوب على شاشتك."
+            )
+            .setPositiveButton("افتح الإعدادات") { _, _ ->
+                runCatching {
+                    startActivity(
+                        android.content.Intent(
+                            android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            android.net.Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+            .setNegativeButton("مش دلوقتي") { _, _ ->
+                binding.bubbleSwitch.isChecked = false
+                prefs.bubbleEnabled = false
+            }
+            .show()
+    }
+
     private fun testSpeak() {
         VoiceSession.focusForSpeech(this)
         VoiceManager.stop()
@@ -182,5 +223,24 @@ class VoiceSettingsActivity : AppCompatActivity() {
     override fun onPause() {
         saveWakeWord()
         super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Coming back from the overlay permission screen
+        if (prefs.bubbleEnabled) {
+            if (android.provider.Settings.canDrawOverlays(this)) {
+                binding.bubbleSwitch.isChecked = true
+                BubbleService.start(this)
+            } else {
+                binding.bubbleSwitch.isChecked = false
+                prefs.bubbleEnabled = false
+                android.widget.Toast.makeText(
+                    this,
+                    "الإذن لسه مقفول، فالأيقونة مش هتظهر. تقدر تفتحه من إعدادات التطبيق.",
+                    android.widget.Toast.LENGTH_LONG
+                ).show()
+            }
+        }
     }
 }

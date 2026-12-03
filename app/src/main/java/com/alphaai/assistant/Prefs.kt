@@ -431,6 +431,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("bubble_x", 0)
         set(value) = sp.edit().putInt("bubble_x", value).apply()
 
+    /** Put the bubble back after a reboot. */
+    var bubbleOnBoot: Boolean
+        get() = sp.getBoolean("bubble_boot", true)
+        set(value) = sp.edit().putBoolean("bubble_boot", value).apply()
+
     var bubbleY: Int
         get() = sp.getInt("bubble_y", 320)
         set(value) = sp.edit().putInt("bubble_y", value).apply()

@@ -103,6 +103,9 @@ class VoiceSettingsActivity : AppCompatActivity() {
         binding.bluetoothSwitch.isChecked = prefs.voiceBluetooth
         binding.bluetoothSwitch.setOnCheckedChangeListener { _, on -> prefs.voiceBluetooth = on }
 
+        binding.bubbleBootSwitch.isChecked = prefs.bubbleOnBoot
+        binding.bubbleBootSwitch.setOnCheckedChangeListener { _, on -> prefs.bubbleOnBoot = on }
+
         binding.bubbleSwitch.isChecked = prefs.bubbleEnabled
         binding.bubbleSwitch.setOnCheckedChangeListener { _, on -> setBubble(on) }
 

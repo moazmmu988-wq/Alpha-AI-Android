@@ -10,10 +10,15 @@ class BootReceiver : BroadcastReceiver() {
         // Microphone foreground services are blocked from BOOT_COMPLETED on
         // newer Android; a blocked start must never crash the app at boot.
         runCatching {
-            if (intent.action == Intent.ACTION_BOOT_COMPLETED &&
-                Prefs(context).backgroundListening
-            ) {
-                AssistantService.start(context)
+            if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
+                val prefs = Prefs(context)
+                if (prefs.backgroundListening) AssistantService.start(context)
+                // The floating bubble comes back only if he left it on
+                if (prefs.bubbleEnabled && prefs.bubbleOnBoot &&
+                    android.provider.Settings.canDrawOverlays(context)
+                ) {
+                    BubbleService.start(context)
+                }
             }
         }
     }

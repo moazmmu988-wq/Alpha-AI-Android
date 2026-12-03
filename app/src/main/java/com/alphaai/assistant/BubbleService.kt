@@ -18,10 +18,19 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.WindowManager
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
@@ -65,6 +74,8 @@ class BubbleService : Service() {
     private lateinit var prefs: Prefs
 
     private var pulseTask: Runnable? = null
+    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var panel: View? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -86,8 +97,11 @@ class BubbleService : Service() {
     override fun onDestroy() {
         running = false
         stopPulse()
+        runCatching { panel?.let { windowManager.removeView(it) } }
+        panel = null
         runCatching { root?.let { windowManager.removeView(it) } }
         root = null
+        runCatching { scope.cancel() }
         super.onDestroy()
     }
 
@@ -240,7 +254,7 @@ class BubbleService : Service() {
                         VoiceService.start(this@BubbleService)
                         prefs.handsFreeEnabled = true
                     } else {
-                        openChat()
+                        showPanel()
                     }
                     true
                 }
@@ -275,6 +289,126 @@ class BubbleService : Service() {
             )
         }
     }
+
+    // ---------- the compact panel ----------
+
+    /**
+     * A small card over whatever app he is in: type or ask, read the answer,
+     * and open the full chat only if he wants the history.
+     */
+    private fun showPanel() {
+        if (panel != null) {
+            closePanel()
+            return
+        }
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = ContextCompat.getDrawable(this@BubbleService, R.drawable.bg_card_glass)
+            setPadding(dp(14), dp(10), dp(14), dp(12))
+        }
+        val header = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val title = TextView(this).apply {
+            text = "Alpha"
+            setTextColor(ContextCompat.getColor(this@BubbleService, R.color.text_primary))
+            textSize = 14f
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        val close = ImageView(this).apply {
+            setImageResource(R.drawable.ic_close)
+            setColorFilter(ContextCompat.getColor(this@BubbleService, R.color.text_secondary))
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            setOnClickListener { closePanel() }
+        }
+        header.addView(title)
+        header.addView(close)
+
+        val input = EditText(this).apply {
+            hint = "اكتب هنا…"
+            isSingleLine = true
+            textSize = 14f
+            setTextColor(ContextCompat.getColor(this@BubbleService, R.color.text_primary))
+        }
+        val reply = TextView(this).apply {
+            setTextColor(ContextCompat.getColor(this@BubbleService, R.color.text_primary))
+            textSize = 13f
+            visibility = View.GONE
+            setPadding(0, dp(8), 0, 0)
+        }
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(8), 0, 0)
+        }
+        val send = Button(this).apply { text = "ابعت" }
+        val full = Button(this).apply { text = "الشات كامل" }
+        row.addView(send)
+        row.addView(full)
+
+        card.addView(header)
+        card.addView(input)
+        card.addView(reply)
+        card.addView(row)
+
+        send.setOnClickListener {
+            val text = input.text?.toString()?.trim().orEmpty()
+            if (text.isEmpty()) return@setOnClickListener
+            input.setText("")
+            reply.visibility = View.VISIBLE
+            reply.text = "بيفكر…"
+            scope.launch {
+                val answer = runCatching {
+                    AiClient(prefs).chat(
+                        listOf(AiClient.ChatTurn("user", text)),
+                        AppGuide.IDENTITY_AR
+                    )
+                }.getOrNull().orEmpty()
+                reply.text = answer.ifBlank {
+                    "مش قادر أوصل للموديل دلوقتي. افتح الشات الكامل وهتلاقي التفاصيل."
+                }
+                if (answer.isNotBlank()) {
+                    VoiceSession.focusForSpeech(this@BubbleService)
+                    VoiceManager.speak(
+                        this@BubbleService, answer, Persona.KITTY,
+                        Prefs(this@BubbleService).voiceSpeed,
+                        Prefs(this@BubbleService).voicePitch
+                    )
+                }
+            }
+        }
+        full.setOnClickListener {
+            closePanel()
+            openChat()
+        }
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+        val width = (resources.displayMetrics.widthPixels * 0.92).toInt()
+        val layout = WindowManager.LayoutParams(
+            width,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            y = dp(96)
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        panel = card
+        runCatching { windowManager.addView(card, layout) }
+        input.requestFocus()
+    }
+
+    private fun closePanel() {
+        val view = panel ?: return
+        panel = null
+        runCatching { windowManager.removeView(view) }
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     // ---------- pulse ----------
 

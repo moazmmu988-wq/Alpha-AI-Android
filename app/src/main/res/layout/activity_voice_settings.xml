@@ -190,6 +190,16 @@
             android:textColor="@color/text_primary"
             android:textSize="15sp" />
 
+        <Switch
+            android:id="@+id/bubbleBootSwitch"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:text="ترجع الأيقونة بعد إعادة تشغيل الموبايل"
+            android:textColor="@color/text_primary"
+            android:textSize="15sp" />
+
         <Button
             android:id="@+id/pickVoiceButton"
             android:layout_width="match_parent"

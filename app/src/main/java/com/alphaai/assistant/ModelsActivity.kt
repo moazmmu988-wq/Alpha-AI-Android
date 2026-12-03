@@ -163,6 +163,8 @@ class ModelsActivity : AppCompatActivity() {
                             )
                             .setPositiveButton("Activate anyway") { _, _ ->
                                 prefs.activeModelId = model.id
+                                // One-shot: let the first load bypass the check
+                                prefs.forceHeavyModel = true
                                 notifyDataSetChanged()
                             }
                             .setNegativeButton("Cancel", null)

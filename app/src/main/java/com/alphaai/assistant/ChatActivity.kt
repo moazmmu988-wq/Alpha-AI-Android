@@ -43,6 +43,7 @@ class ChatActivity : AppCompatActivity() {
     private var downloadStatus: TextView? = null
 
     private var pendingRetryText: String? = null
+    private var chatVoiceListener: VoiceManager.Listener? = null
     private var pendingPermission: String? = null
 
     private val permissionLauncher =
@@ -98,26 +99,75 @@ class ChatActivity : AppCompatActivity() {
             updateTtsIcon()
         }
 
+        adapter.fontScale = prefs.chatFontScale
+        adapter.onEditResend = { msg ->
+            binding.messageInput.setText(msg.text)
+            binding.messageInput.setSelection(msg.text.length)
+        }
+
         binding.sendButton.setOnClickListener {
-            val text = binding.messageInput.text?.toString()?.trim().orEmpty()
-            if (text.isNotEmpty()) {
-                binding.messageInput.setText("")
-                handleUserText(text, isRetry = false)
+            if (prefs.hapticsEnabled) {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
             }
+            sendTypedMessage()
+        }
+        // Send on the keyboard's Enter/Send key too
+        binding.messageInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == android.view.inputmethod.EditorInfo.IME_ACTION_SEND) {
+                sendTypedMessage()
+                true
+            } else false
         }
 
         binding.micButton.setOnClickListener {
-            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            if (prefs.hapticsEnabled) {
+                it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            }
             onMicClicked()
         }
 
         binding.newChatButton.setOnClickListener {
-            prefs.clearChatHistory(persona.name)
-            adapter.restore(emptyList())
-            addAiMessage(greeting(), speak = false)
+            androidx.appcompat.app.AlertDialog.Builder(this)
+                .setTitle(if (isArabicUi()) "شات جديد؟" else "New chat?")
+                .setMessage(
+                    if (isArabicUi()) "المحادثة الحالية هتتمسح من هنا."
+                    else "The current conversation will be cleared."
+                )
+                .setPositiveButton(if (isArabicUi()) "امسح وابدا من جديد" else "Clear & start new") { _, _ ->
+                    prefs.clearChatHistory(persona.name)
+                    adapter.restore(emptyList())
+                    addAiMessage(greeting(), speak = false)
+                    buildSuggestions()
+                }
+                .setNegativeButton(if (isArabicUi()) "لأ" else "Cancel", null)
+                .show()
         }
         binding.stopSpeakButton.setOnClickListener { VoiceManager.stop() }
         binding.regenerateButton.setOnClickListener { regenerate() }
+        binding.chatMenuButton.setOnClickListener { showChatMenu() }
+
+        // Tap the avatar to switch character without leaving the chat
+        binding.personaAvatar.setOnClickListener { showPersonaPicker() }
+
+        // Speaking indicator in the status line (only while this chat owns
+        // the listener - background mode gets it back when the chat closes)
+        chatVoiceListener = object : VoiceManager.Listener {
+            override fun onSpeechStart() {
+                binding.personaStatus.text = if (isArabicUi()) "بتكلم… 🔊" else "Speaking… 🔊"
+            }
+
+            override fun onSpeechDone() {
+                refreshModelStatus()
+            }
+        }
+        VoiceManager.listener = chatVoiceListener
+
+        // Optional warmup: preload the model so the first reply is fast
+        if (prefs.warmupModel) {
+            lifecycleScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                AlphaEngine.warmup(this@ChatActivity, modelManager, prefs)
+            }
+        }
 
         if (prefs.keepScreenOn) {
             binding.root.keepScreenOn = true
@@ -142,6 +192,7 @@ class ChatActivity : AppCompatActivity() {
         if (adapter.itemCount == 0) {
             addAiMessage(greeting(), speak = false)
         }
+        buildSuggestions()
 
         if (intent.getBooleanExtra(EXTRA_START_VOICE, false)) {
             binding.messageInput.postDelayed({ onMicClicked() }, 800)
@@ -158,11 +209,169 @@ class ChatActivity : AppCompatActivity() {
 
     // ---------- personas / greeting ----------
 
-    private fun greeting(): String = when (persona) {
+    private fun sendTypedMessage() {
+        val text = binding.messageInput.text?.toString()?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            binding.messageInput.setText("")
+            handleUserText(text, isRetry = false, fromVoice = false)
+        }
+    }
+
+    // ---------- chat options menu ----------
+
+    private fun showChatMenu() {
+        val ar = isArabicUi()
+        val items = arrayOf(
+            if (ar) "مشاركة المحادثة 📤" else "Share conversation 📤",
+            if (ar) "إحصائيات المحرك ⚡" else "Engine stats ⚡",
+            if (prefs.voiceLanguage == "ar-EG") "Voice input: عربي (tap for English)" else "Voice input: English (اضغط للعربي)",
+            if (ar) (if (prefs.autoScroll) "التمرير التلقائي: شغال" else "التمرير التلقائي: مقفول")
+            else (if (prefs.autoScroll) "Auto-scroll: on" else "Auto-scroll: off"),
+            if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%"
+        )
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (ar) "خيارات الشات" else "Chat options")
+            .setItems(items) { _, which ->
+                when (which) {
+                    0 -> shareConversation()
+                    1 -> showEngineStats()
+                    2 -> {
+                        prefs.voiceLanguage = if (prefs.voiceLanguage == "ar-EG") "en-US" else "ar-EG"
+                        toast(
+                            if (prefs.voiceLanguage == "ar-EG") "التعرف الصوتي: عربي"
+                            else "Voice input: English"
+                        )
+                    }
+                    3 -> prefs.autoScroll = !prefs.autoScroll
+                    4 -> {
+                        // Cycle 100% → 115% → 130% → 85% → 100%
+                        val next = when {
+                            prefs.chatFontScale < 1.0f -> 1.0f
+                            prefs.chatFontScale < 1.15f -> 1.15f
+                            prefs.chatFontScale < 1.30f -> 1.30f
+                            else -> 0.85f
+                        }
+                        prefs.chatFontScale = next
+                        adapter.fontScale = next
+                        toast("${(next * 100).toInt()}%")
+                    }
+                }
+            }
+            .show()
+    }
+
+    private fun shareConversation() {
+        val transcript = buildString {
+            append("Alpha AI - ").append(persona.displayName).append("\n\n")
+            adapter.snapshot().forEach { msg ->
+                append(if (msg.isUser) "أنا: " else "${persona.displayName}: ")
+                append(msg.text).append("\n\n")
+            }
+        }
+        runCatching {
+            startActivity(
+                Intent.createChooser(
+                    Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, transcript)
+                    },
+                    if (isArabicUi()) "مشاركة المحادثة" else "Share conversation"
+                )
+            )
+        }
+    }
+
+    private fun showEngineStats() {
+        val replies = prefs.totalRepliesGenerated
+        val avg = if (replies > 0) prefs.totalTokSec / replies else 0f
+        val model = modelManager.activeModel() ?: modelManager.anyDownloadedModel()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("⚡ Alpha Engine")
+            .setMessage(
+                buildString {
+                    append("Model: ").append(model?.displayName ?: "none (cloud or not downloaded)").append("\n")
+                    append("Replies generated: ").append(replies).append("\n")
+                    if (avg > 0f) {
+                        append("Average speed: ")
+                            .append(String.format(java.util.Locale.US, "%.1f", avg))
+                            .append(" tok/s\n")
+                    }
+                    append("Context: ").append(prefs.genContextSize)
+                    append(" · Threads: ")
+                    append(if (prefs.autoThreads) "auto" else prefs.genThreads)
+                    append("\nEngine state: ").append(AlphaEngine.loadState.value)
+                }
+            )
+            .setPositiveButton("OK", null)
+            .show()
+    }
+
+    private fun showPersonaPicker() {
+        val names = Persona.values().map { "${it.displayName} - ${it.role}" }.toTypedArray()
+        androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle(if (isArabicUi()) "اختار الشخصية" else "Choose character")
+            .setItems(names) { _, which ->
+                val chosen = Persona.values()[which]
+                if (chosen != persona) {
+                    startActivity(
+                        Intent(this, ChatActivity::class.java)
+                            .putExtra(EXTRA_PERSONA, chosen.name)
+                    )
+                    finish()
+                }
+            }
+            .show()
+    }
+
+    // ---------- suggestion chips ----------
+
+    private fun suggestionsFor(persona: Persona): List<String> = when (persona) {
+        Persona.STACY -> listOf("اشرحلي نظرية فيثاغورس", "عايز أذاكر علوم", "سؤال رياضيات صعب")
+        Persona.ALPHA -> listOf("اكتبلي كود بايثون", "عندي باج في الكود", "اشرحلي recursion")
+        Persona.NEXUS -> listOf("أحسن موبايل بـ 10 آلاف جنيه", "موبايلي بيسخن، إيه الحل؟", "قارنلي بين موبايلين")
+        Persona.KITTY -> listOf("احكيلي نكتة", "إيه أخبارك؟", "سؤال عشوائي 🎲")
+    }
+
+    private fun buildSuggestions() {
+        binding.suggestionRow.removeAllViews()
+        // Only show while the conversation is just the greeting
+        if (adapter.itemCount > 1) {
+            binding.suggestionScroll.visibility = android.view.View.GONE
+            return
+        }
+        binding.suggestionScroll.visibility = android.view.View.VISIBLE
+        val density = resources.displayMetrics.density
+        suggestionsFor(persona).forEach { suggestion ->
+            val chip = android.widget.TextView(this).apply {
+                text = suggestion
+                setTextColor(ContextCompat.getColor(this@ChatActivity, R.color.text_primary))
+                textSize = 13f
+                setBackgroundResource(R.drawable.bg_card_glass)
+                val h = (14 * density).toInt()
+                val v = (8 * density).toInt()
+                setPadding(h, v, h, v)
+                layoutParams = android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = (8 * density).toInt() }
+                setOnClickListener {
+                    binding.suggestionScroll.visibility = android.view.View.GONE
+                    handleUserText(suggestion, isRetry = false, fromVoice = false)
+                }
+            }
+            binding.suggestionRow.addView(chip)
+        }
+    }
+
+    private fun greeting(): String {
+        val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+        val tod = if (hour in 5..11) "صباح الخير! " else if (hour in 17..23) "مساء الخير! " else ""
+        return tod + when (persona) {
         Persona.STACY -> "أهلاً! أنا ستايسي، معلمتك في كل المواد الدراسية - علوم ورياضيات وكل حاجة - وبكل لغات مصر 📚 Hi! I'm Stacy, your teacher for every school subject."
         Persona.ALPHA -> "أنا ألفا، مبرمجك الشخصي - ابعتلي الكود أو الباج أو الفكرة 👨‍💻 Alpha here, your programming expert."
         Persona.NEXUS -> "أنا نيكسوس، خبير التكنولوجيا والأجهزة - موبايلات، كمبيوتر، تطبيقات، ونصايح شراء 📱 Nexus online, your tech and gadgets expert."
         Persona.KITTY -> "مياو! أنا كيتي، للكلام العادي والهزار - بس معلوماتي مظبوطة 🐾 Meow! I'm Kitty, here for fun chats and correct facts."
+        }
     }
 
     private fun refreshModelStatus() {
@@ -315,8 +524,9 @@ class ChatActivity : AppCompatActivity() {
                     val matches = results
                         ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
                     val text = matches?.firstOrNull()?.trim().orEmpty()
+                    binding.messageInput.setText("")
                     if (text.isNotEmpty()) {
-                        handleUserText(text, isRetry = false)
+                        handleUserText(text, isRetry = false, fromVoice = true)
                     }
                 }
 
@@ -333,7 +543,14 @@ class ChatActivity : AppCompatActivity() {
                 override fun onBeginningOfSpeech() {}
                 override fun onRmsChanged(rmsdB: Float) {}
                 override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onPartialResults(partialResults: Bundle?) {
+                    // Live dictation: show the partial text in the input field
+                    val partial = partialResults
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull() ?: return
+                    binding.messageInput.setText(partial)
+                    binding.messageInput.setSelection(partial.length)
+                }
                 override fun onEvent(eventType: Int, params: Bundle?) {}
             })
         }
@@ -388,11 +605,15 @@ class ChatActivity : AppCompatActivity() {
 
     // ---------- chat flow ----------
 
-    private fun handleUserText(text: String, isRetry: Boolean) {
+    private var lastInputWasVoice = false
+
+    private fun handleUserText(text: String, isRetry: Boolean, fromVoice: Boolean = true) {
+        lastInputWasVoice = fromVoice
         if (!isRetry) {
             adapter.add(ChatMessage(text, isUser = true))
             persistHistory()
-            binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+            binding.suggestionScroll.visibility = android.view.View.GONE
+            scrollToBottom()
         }
 
         // Offline device commands first
@@ -418,6 +639,29 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    /** Status line while a reply is being generated + slow-reply advisory. */
+    private var thinkingJob: kotlinx.coroutines.Job? = null
+
+    private fun startThinkingUi() {
+        binding.personaStatus.text = if (isArabicUi()) "بيفكر… 🤔" else "Thinking… 🤔"
+        binding.personaStatus.setTextColor(
+            ContextCompat.getColor(this, R.color.text_secondary)
+        )
+        thinkingJob?.cancel()
+        thinkingJob = lifecycleScope.launch {
+            kotlinx.coroutines.delay(45_000)
+            binding.personaStatus.text =
+                if (isArabicUi()) "لسه بفكر… النموذج بيرد ببطء ⏳"
+                else "Still thinking… the model is slow ⏳"
+        }
+    }
+
+    private fun stopThinkingUi() {
+        thinkingJob?.cancel()
+        thinkingJob = null
+        refreshModelStatus()
+    }
+
     private var lastUserText: String? = null
 
     private fun chatLocally(text: String, model: ModelCatalog.LocalModel) {
@@ -426,10 +670,12 @@ class ChatActivity : AppCompatActivity() {
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns().dropLast(1)
         lifecycleScope.launch {
+            startThinkingUi()
             try {
                 val reply = AlphaEngine.chat(
                     this@ChatActivity, modelManager, model, history, text, persona, prefs
                 )
+                stopThinkingUi()
                 adapter.removeLastIfTyping()
                 if (reply.usedModelName != null) {
                     addAiMessage("ℹ️ النموذج اللي اخترته تقيل على الرام دلوقتي، فرديت عليك بـ ${reply.usedModelName}.")
@@ -437,7 +683,7 @@ class ChatActivity : AppCompatActivity() {
                 val spoken = reply.spokenText.ifBlank { "اتنفذ يا برنس ✅" }
                 val speedNote =
                     if (reply.tokensPerSecond > 0f)
-                        "\n\n⚡ ${"%.1f".format(reply.tokensPerSecond)} tok/s"
+                        "\n\n⚡ ${String.format(java.util.Locale.US, "%.1f", reply.tokensPerSecond)} tok/s"
                     else ""
                 addAiMessage(spoken + speedNote, speak = false)
                 speak(spoken)
@@ -445,7 +691,26 @@ class ChatActivity : AppCompatActivity() {
                     AlphaEngine.executeActions(this@ChatActivity, reply.actions)
                         .forEach { addAiMessage(it) }
                 }
+            } catch (e: AlphaEngine.TooHeavyException) {
+                stopThinkingUi()
+                adapter.removeLastIfTyping()
+                addAiMessage("⚠️ ${e.message}")
+                // Let HIM decide: offer to load it anyway with one tap
+                androidx.appcompat.app.AlertDialog.Builder(this@ChatActivity)
+                    .setTitle("تحمل النموذج برضه؟")
+                    .setMessage(
+                        "الفحص بيقول إن الرام الفاضية أقل من المطلوب، بس ده تقدير متحفظ " +
+                            "وممكن النموذج يشتغل عادي. لو حملته واتقفل التطبيق، النموذج " +
+                            "هيتمنع تلقائيًا ومش هيضر حاجة. تحمله؟"
+                    )
+                    .setPositiveButton("حمله برضه") { _, _ ->
+                        prefs.forceHeavyModel = true
+                        lastUserText?.let { handleUserText(it, isRetry = true, fromVoice = lastInputWasVoice) }
+                    }
+                    .setNegativeButton("لأ", null)
+                    .show()
             } catch (e: Exception) {
+                stopThinkingUi()
                 adapter.removeLastIfTyping()
                 addAiMessage(
                     "حصل خطأ في النموذج المحلي: ${e.message ?: e.javaClass.simpleName}\n" +
@@ -461,7 +726,9 @@ class ChatActivity : AppCompatActivity() {
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns()
         lifecycleScope.launch {
+            startThinkingUi()
             val reply = aiClient.chat(history, AlphaEngine.buildSystemPrompt(persona, prefs))
+            stopThinkingUi()
             adapter.removeLastIfTyping()
             val (spoken, actions) = AlphaEngine.parseActions(reply)
             addAiMessage(spoken.ifBlank { "اتنفذ ✅" }, speak = false)
@@ -471,7 +738,7 @@ class ChatActivity : AppCompatActivity() {
                     .forEach { addAiMessage(it) }
             }
             persistHistory()
-            binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+            scrollToBottom()
         }
     }
 
@@ -487,15 +754,23 @@ class ChatActivity : AppCompatActivity() {
 
     private fun speak(text: String) {
         if (!prefs.ttsEnabled) return
+        // Setting: typed questions can get silent answers
+        if (!prefs.speakTypedReplies && !lastInputWasVoice) return
         VoiceManager.speak(
             this, text, persona,
             persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
         )
     }
 
+    private fun scrollToBottom() {
+        if (prefs.autoScroll && adapter.itemCount > 0) {
+            binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+        }
+    }
+
     private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {
         adapter.add(ChatMessage(text, isUser = false, isTyping = typing))
-        binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
+        scrollToBottom()
         if (!typing) persistHistory()
         if (speak) speak(text)
     }
@@ -505,7 +780,7 @@ class ChatActivity : AppCompatActivity() {
     private fun persistHistory() {
         try {
             val arr = JSONArray()
-            adapter.snapshot().takeLast(30).forEach { msg ->
+            adapter.snapshot().takeLast(100).forEach { msg ->
                 arr.put(JSONObject().put("u", msg.isUser).put("t", msg.text))
             }
             prefs.saveChatHistory(persona.name, arr.toString())
@@ -543,6 +818,9 @@ class ChatActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         speechRecognizer?.destroy()
+        if (VoiceManager.listener === chatVoiceListener) {
+            VoiceManager.listener = null
+        }
         super.onDestroy()
     }
 

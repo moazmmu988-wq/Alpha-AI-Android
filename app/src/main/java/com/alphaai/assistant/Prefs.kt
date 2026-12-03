@@ -120,6 +120,125 @@ class Prefs(context: Context) {
         get() = sp.getString(KEY_BG_PERSONA, "KITTY") ?: "KITTY"
         set(value) = sp.edit().putString(KEY_BG_PERSONA, value).apply()
 
+    // ---- v5 settings ----
+
+    /** Auto = half the CPU cores, capped to a stable range. */
+    var autoThreads: Boolean
+        get() = sp.getBoolean(KEY_AUTO_THREADS, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_THREADS, value).apply()
+
+    /** Auto-lower the context size when free RAM is tight. */
+    var autoContext: Boolean
+        get() = sp.getBoolean(KEY_AUTO_CONTEXT, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_CONTEXT, value).apply()
+
+    /** How many past turns the on-device model sees (2-12). */
+    var historyTurns: Int
+        get() = sp.getInt(KEY_HISTORY_TURNS, 6)
+        set(value) = sp.edit().putInt(KEY_HISTORY_TURNS, value.coerceIn(2, 12)).apply()
+
+    /** "system", "dark" or "light". */
+    var themeMode: String
+        get() = sp.getString(KEY_THEME, "system") ?: "system"
+        set(value) = sp.edit().putString(KEY_THEME, value).apply()
+
+    /** Chat text size scale (0.85-1.30). */
+    var chatFontScale: Float
+        get() = sp.getFloat(KEY_FONT_SCALE, 1.0f)
+        set(value) = sp.edit().putFloat(KEY_FONT_SCALE, value.coerceIn(0.85f, 1.30f)).apply()
+
+    /** Persona that opens when tapping Chat from home. */
+    var defaultPersona: String
+        get() = sp.getString(KEY_DEFAULT_PERSONA, "KITTY") ?: "KITTY"
+        set(value) = sp.edit().putString(KEY_DEFAULT_PERSONA, value).apply()
+
+    /** "home" or "chat" - which screen the app opens on. */
+    var startScreen: String
+        get() = sp.getString(KEY_START_SCREEN, "home") ?: "home"
+        set(value) = sp.edit().putString(KEY_START_SCREEN, value).apply()
+
+    /** When off, only voice questions get spoken answers (typed = silent). */
+    var speakTypedReplies: Boolean
+        get() = sp.getBoolean(KEY_SPEAK_TYPED, true)
+        set(value) = sp.edit().putBoolean(KEY_SPEAK_TYPED, value).apply()
+
+    /** Short tone when background mode starts listening again. */
+    var listeningBeep: Boolean
+        get() = sp.getBoolean(KEY_LISTENING_BEEP, true)
+        set(value) = sp.edit().putBoolean(KEY_LISTENING_BEEP, value).apply()
+
+    /** Global voice pitch multiplier (0.5-2.0) on top of the persona pitch. */
+    var voicePitch: Float
+        get() = sp.getFloat(KEY_VOICE_PITCH, 1.0f)
+        set(value) = sp.edit().putFloat(KEY_VOICE_PITCH, value.coerceIn(0.5f, 2f)).apply()
+
+    /** Auto-scroll to the newest message in chat. */
+    var autoScroll: Boolean
+        get() = sp.getBoolean(KEY_AUTO_SCROLL, true)
+        set(value) = sp.edit().putBoolean(KEY_AUTO_SCROLL, value).apply()
+
+    /** Preload the active model when a chat opens (faster first reply). */
+    var warmupModel: Boolean
+        get() = sp.getBoolean(KEY_WARMUP, false)
+        set(value) = sp.edit().putBoolean(KEY_WARMUP, value).apply()
+
+    /** Generation timeout in seconds (30-600). */
+    var genTimeoutSec: Int
+        get() = sp.getInt(KEY_GEN_TIMEOUT, 180)
+        set(value) = sp.edit().putInt(KEY_GEN_TIMEOUT, value.coerceIn(30, 600)).apply()
+
+    /** One-shot override: load the active model even if the RAM check fails. */
+    var forceHeavyModel: Boolean
+        get() = sp.getBoolean(KEY_FORCE_HEAVY, false)
+        set(value) = sp.edit().putBoolean(KEY_FORCE_HEAVY, value).apply()
+
+    /** Haptic feedback on chat buttons. */
+    var hapticsEnabled: Boolean
+        get() = sp.getBoolean(KEY_HAPTICS, true)
+        set(value) = sp.edit().putBoolean(KEY_HAPTICS, value).apply()
+
+    /** Last app version that showed the What's-New dialog. */
+    var whatsNewShownFor: String
+        get() = sp.getString(KEY_WHATS_NEW, "") ?: ""
+        set(value) = sp.edit().putString(KEY_WHATS_NEW, value).apply()
+
+    // ---- session stats ----
+
+    var totalTokensGenerated: Long
+        get() = sp.getLong(KEY_TOTAL_TOKENS, 0L)
+        set(value) = sp.edit().putLong(KEY_TOTAL_TOKENS, value).apply()
+
+    var totalRepliesGenerated: Long
+        get() = sp.getLong(KEY_TOTAL_REPLIES, 0L)
+        set(value) = sp.edit().putLong(KEY_TOTAL_REPLIES, value).apply()
+
+    var totalTokSec: Float
+        get() = sp.getFloat(KEY_TOTAL_TOKSEC, 0f)
+        set(value) = sp.edit().putFloat(KEY_TOTAL_TOKSEC, value).apply()
+
+    /** Resets every changeable setting to its default (keeps models, keys, history). */
+    fun resetSettings() {
+        val keepKeys = setOf(
+            KEY_API_BASE, KEY_API_KEY, KEY_API_MODEL, KEY_MODELS, KEY_ACTIVE_MODEL,
+            KEY_PERMS_ASKED, KEY_WHATS_NEW
+        )
+        val keep = sp.all.filterKeys { it in keepKeys || it.startsWith(KEY_CHAT_PREFIX) }
+        sp.edit().clear().apply()
+        val e = sp.edit()
+        keep.forEach { (k, v) ->
+            when (v) {
+                is String -> e.putString(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is Float -> e.putFloat(k, v)
+                is Boolean -> e.putBoolean(k, v)
+                @Suppress("UNCHECKED_CAST")
+                is Set<*> -> e.putStringSet(k, v as Set<String>)
+            }
+        }
+        e.apply()
+    }
+
     // ---- downloaded models ----
 
     fun isModelDownloaded(key: String): Boolean =
@@ -171,6 +290,25 @@ class Prefs(context: Context) {
         private const val KEY_BG_PERSONA = "background_persona"
         private const val KEY_MODELS = "downloaded_models"
         private const val KEY_CHAT_PREFIX = "chat_history_"
+        private const val KEY_AUTO_THREADS = "auto_threads"
+        private const val KEY_AUTO_CONTEXT = "auto_context"
+        private const val KEY_HISTORY_TURNS = "history_turns"
+        private const val KEY_THEME = "theme_mode"
+        private const val KEY_FONT_SCALE = "chat_font_scale"
+        private const val KEY_DEFAULT_PERSONA = "default_persona"
+        private const val KEY_START_SCREEN = "start_screen"
+        private const val KEY_SPEAK_TYPED = "speak_typed_replies"
+        private const val KEY_LISTENING_BEEP = "listening_beep"
+        private const val KEY_VOICE_PITCH = "voice_pitch"
+        private const val KEY_AUTO_SCROLL = "auto_scroll"
+        private const val KEY_WARMUP = "warmup_model"
+        private const val KEY_GEN_TIMEOUT = "gen_timeout_sec"
+        private const val KEY_HAPTICS = "haptics_enabled"
+        private const val KEY_FORCE_HEAVY = "force_heavy_model"
+        private const val KEY_WHATS_NEW = "whats_new_shown"
+        private const val KEY_TOTAL_TOKENS = "total_tokens_generated"
+        private const val KEY_TOTAL_REPLIES = "total_replies_generated"
+        private const val KEY_TOTAL_TOKSEC = "total_toksec"
 
         const val DEFAULT_API_BASE = "https://api.openai.com/v1"
         const val DEFAULT_MODEL = "gpt-4o-mini"

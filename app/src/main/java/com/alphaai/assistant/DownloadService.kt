@@ -76,8 +76,11 @@ class DownloadService : Service() {
     }
 
     private var lastSpeedText: String = ""
+    private var lastEtaText: String = ""
     private var lastDone: Long = 0
     private var lastTime: Long = 0
+    private var startedAt: Long = 0
+    private var startDone: Long = 0
 
     private fun isUnmeteredConnection(): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
@@ -123,6 +126,9 @@ class DownloadService : Service() {
         lastDone = 0
         lastTime = System.currentTimeMillis()
         lastSpeedText = ""
+        lastEtaText = ""
+        startedAt = System.currentTimeMillis()
+        startDone = 0
         CrashLogger.breadcrumb(this, "downloading $targetId ($label)")
         startForegroundWithProgress(label, 0, total)
 
@@ -136,6 +142,13 @@ class DownloadService : Service() {
                         lastSpeedText = " %.1f MB/s".format(speed)
                         lastDone = done
                         lastTime = now
+                    }
+                    // ETA from the overall average speed of this run
+                    val elapsed = (now - startedAt) / 1000.0
+                    if (elapsed >= 5.0 && done > startDone && totalBytes > done) {
+                        val avg = (done - startDone) / elapsed
+                        val remaining = (totalBytes - done) / maxOf(avg, 1.0)
+                        lastEtaText = " · ETA ${formatEta(remaining.toLong())}"
                     }
                     DownloadBus.publish(
                         DownloadBus.State(targetId, label, done, totalBytes, DownloadBus.Status.RUNNING)
@@ -217,7 +230,7 @@ class DownloadService : Service() {
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle("Downloading $label")
             .setContentText(
-                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)} ($percent%)$lastSpeedText"
+                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)} ($percent%)$lastSpeedText$lastEtaText"
             )
             .setProgress(1000, (done * 1000 / maxOf(total, 1)).toInt(), total == 0L)
             .setOngoing(ongoing)
@@ -225,6 +238,12 @@ class DownloadService : Service() {
             .setContentIntent(openIntent)
             .addAction(0, "Cancel", cancelIntent)
             .build()
+    }
+
+    private fun formatEta(seconds: Long): String = when {
+        seconds < 60 -> "${seconds}s"
+        seconds < 3600 -> "${seconds / 60}m ${seconds % 60}s"
+        else -> "${seconds / 3600}h ${(seconds % 3600) / 60}m"
     }
 
     private fun createChannel() {

@@ -44,7 +44,10 @@ object AlphaEngine {
 
     data class Action(val verb: String, val arg: String)
 
-    class EngineException(message: String) : Exception(message)
+    open class EngineException(message: String) : Exception(message)
+
+    /** The requested model did not pass the free-RAM check. */
+    class TooHeavyException(message: String) : EngineException(message)
 
     /** Action instructions appended to every system prompt (never spoken). */
     private const val ACTION_GUIDE =
@@ -86,25 +89,55 @@ object AlphaEngine {
         prefs: Prefs
     ): Reply {
         appContext = context.applicationContext
+        // One-shot override: the user explicitly asked to load the heavy
+        // model anyway. The breadcrumb below still protects against a
+        // native crash (the model gets auto-blocked if it kills the app).
+        val forced = prefs.forceHeavyModel
+        if (forced) prefs.forceHeavyModel = false
+
         // Crash-safe model choice: a model that is blocked (killed the app
         // before) or does not fit the free RAM is never loaded; the largest
         // safe downloaded model answers instead.
-        val safe = chooseSafeModel(context, modelManager, model)
-            ?: throw EngineException(
-                "This model is too heavy for the free RAM right now and no " +
-                    "smaller downloaded model is available. Download " +
-                    "${ModelCatalog.recommendedFor(totalRam(context)).displayName} " +
-                    "from the Models tab - it fits this phone."
-            )
-        checkMemory(context, safe, minOf(prefs.genContextSize, safe.contextSize))
-        val prompt = buildPrompt(history, userText)
+        val safe = if (forced) model else chooseSafeModel(context, modelManager, model)
+            ?: throw TooHeavyException(tooHeavyMessage(context, modelManager, model))
+        if (!forced) checkMemory(context, safe, effectiveContextSize(safe, prefs, context))
+        val prompt = buildPrompt(history, userText, prefs.historyTurns)
         val system = buildSystemPrompt(persona, prefs)
         val raw = runWithRetry(modelManager, safe, prompt, system, prefs)
         val (spoken, actions) = parseActions(raw)
+        // Session stats
+        prefs.totalRepliesGenerated = prefs.totalRepliesGenerated + 1
+        if (lastTokensPerSecond > 0f) {
+            prefs.totalTokSec = prefs.totalTokSec + lastTokensPerSecond
+        }
         return Reply(
             spoken, actions, lastTokensPerSecond,
             if (safe.id != model.id) safe.displayName else null
         )
+    }
+
+    /**
+     * Preloads the active model so the first reply in a chat is fast.
+     * Silent best-effort: only runs when the model safely fits free RAM.
+     */
+    suspend fun warmup(context: Context, modelManager: ModelManager, prefs: Prefs) {
+        val model = modelManager.activeModel() ?: return
+        if (!modelFitsDevice(context, model)) return
+        if (model.id in CrashLogger.blockedModels(context)) return
+        if (LlmEngine.loadedModelPath != null) return
+        runCatching {
+            _loadState.value = LoadState.LOADING
+            CrashLogger.breadcrumb(context, "warmup: loading model ${model.id}")
+            LlmEngine.ensureLoaded(
+                modelManager.modelFile(model.id).absolutePath,
+                llamaConfig(model, prefs, context)
+            )
+            _loadState.value = LoadState.LOADED
+            CrashLogger.clearBreadcrumb(context)
+        }.onFailure {
+            _loadState.value = LoadState.ERROR
+            CrashLogger.clearBreadcrumb(context)
+        }
     }
 
     private fun totalRam(context: Context): Long {
@@ -112,6 +145,21 @@ object AlphaEngine {
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
         return info.totalMem
+    }
+
+    /** Egyptian-Arabic explanation + the largest SMALLER model as advice. */
+    private fun tooHeavyMessage(
+        context: Context,
+        modelManager: ModelManager,
+        requested: ModelCatalog.LocalModel
+    ): String {
+        val smaller = ModelCatalog.MODELS
+            .filter { it.totalBytes < requested.totalBytes }
+            .maxByOrNull { it.totalBytes }
+        val advice = if (smaller != null)
+            "نزل ${smaller.displayName} من تاب Models - أخف وهيشتغل."
+        else "قفل شوية تطبيقات في الخلفية وجرب تاني."
+        return "النموذج ${requested.displayName} محتاج رام فاضية أكتر من المتاح دلوقتي. $advice"
     }
 
     /**
@@ -132,25 +180,29 @@ object AlphaEngine {
             .maxByOrNull { it.totalBytes }
     }
 
-    /** Conservative check: model file + KV cache estimate + safety margin. */
+    /**
+     * Realistic check: llama.cpp mmaps the weights, so the whole file does
+     * NOT need to be free at once - the OS pages it in. What really needs
+     * RAM: the working set (~40% of the file), the KV cache and compute
+     * buffers, plus a safety margin for the rest of the system.
+     */
     fun modelFitsDevice(context: Context, model: ModelCatalog.LocalModel): Boolean {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        if (info.lowMemory) return false
         val ctxSize = minOf(2048, model.contextSize)
-        val needed = model.totalBytes + kvEstimate(ctxSize) + SAFETY_MARGIN
+        val needed = (model.totalBytes * 0.40).toLong() + kvEstimate(ctxSize) + SAFETY_MARGIN
         return info.availMem >= needed
     }
 
     /** Rough KV-cache + compute-buffer estimate (~160 KB per context token). */
     private fun kvEstimate(contextSize: Int): Long = contextSize * 160L * 1024L
 
-    private const val SAFETY_MARGIN: Long = 550L * 1024 * 1024
+    private const val SAFETY_MARGIN: Long = 350L * 1024 * 1024
 
-    private fun buildPrompt(history: List<AiClient.ChatTurn>, userText: String): String =
+    private fun buildPrompt(history: List<AiClient.ChatTurn>, userText: String, historyTurns: Int = 6): String =
         buildString {
-            history.takeLast(6).forEach { turn ->
+            history.takeLast(historyTurns).forEach { turn ->
                 append(if (turn.role == "user") "User: " else "Assistant: ")
                 append(turn.content)
                 append('\n')
@@ -162,13 +214,9 @@ object AlphaEngine {
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val info = ActivityManager.MemoryInfo()
         am.getMemoryInfo(info)
-        val needed = model.totalBytes + kvEstimate(ctxSize) + SAFETY_MARGIN
-        if (info.lowMemory || info.availMem < needed) {
-            throw EngineException(
-                "Not enough free RAM (${ModelCatalog.formatSize(info.availMem)} free, " +
-                    "about ${ModelCatalog.formatSize(needed)} needed for this model). " +
-                    "Close other apps or use a smaller model from the Models tab."
-            )
+        val needed = (model.totalBytes * 0.40).toLong() + kvEstimate(ctxSize) + SAFETY_MARGIN
+        if (info.availMem < needed) {
+            throw TooHeavyException(tooHeavyMessage(context, ModelManager(context, Prefs(context)), model))
         }
     }
 
@@ -196,7 +244,7 @@ object AlphaEngine {
             }
             try {
                 _loadState.value = LoadState.LOADING
-                val llm = LlmEngine.ensureLoaded(path, llamaConfig(model, prefs))
+                val llm = LlmEngine.ensureLoaded(path, llamaConfig(model, prefs, appContext))
                 _loadState.value = LoadState.LOADED
                 if (ctx != null) CrashLogger.breadcrumb(ctx, "running inference with model ${model.id}")
                 val result = dev.ffmpegkit.llama.Llama.complete(
@@ -233,15 +281,45 @@ object AlphaEngine {
         throw EngineException(lastFailure?.message ?: "inference failed")
     }
 
-    private fun llamaConfig(model: ModelCatalog.LocalModel, prefs: Prefs): LlamaConfig =
+    private fun llamaConfig(
+        model: ModelCatalog.LocalModel,
+        prefs: Prefs,
+        context: Context? = null
+    ): LlamaConfig =
         LlamaConfig(
-            contextSize = minOf(prefs.genContextSize, model.contextSize),
-            threads = prefs.genThreads,
+            contextSize = effectiveContextSize(model, prefs, context),
+            threads = effectiveThreads(prefs),
             temperature = prefs.genTemperature,
             topP = prefs.genTopP,
             topK = prefs.genTopK,
             seed = prefs.genSeed
         )
+
+    /** Auto = half the CPU cores (stable range 2-6); manual = the slider. */
+    private fun effectiveThreads(prefs: Prefs): Int =
+        if (prefs.autoThreads) {
+            (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 6)
+        } else prefs.genThreads
+
+    /**
+     * Auto mode lowers the context when free RAM is tight: picks the largest
+     * of 4096/2048/1024/512 that fits, capped by the user's slider and the
+     * model's own context size.
+     */
+    private fun effectiveContextSize(
+        model: ModelCatalog.LocalModel,
+        prefs: Prefs,
+        context: Context?
+    ): Int {
+        val cap = minOf(prefs.genContextSize, model.contextSize)
+        if (!prefs.autoContext || context == null) return cap
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val info = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        val budget = info.availMem - model.totalBytes - SAFETY_MARGIN
+        val options = listOf(4096, 2048, 1024, 512)
+        return options.firstOrNull { it <= cap && kvEstimate(it) <= budget } ?: 512.coerceAtMost(cap)
+    }
 
     // ---------- action parsing ----------
 

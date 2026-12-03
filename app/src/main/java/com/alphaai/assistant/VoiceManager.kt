@@ -86,17 +86,121 @@ object VoiceManager {
 
     /** Speaks [text] with [persona]'s voice. Always returns via main thread. */
     fun speak(context: Context, text: String, persona: Persona, rate: Float, pitch: Float) {
-        if (text.isBlank()) return
-        val arabic = text.any { it in '؀'..'ۿ' }
+        if (text.isBlank()) {
+            notifyDone() // never leave a listener waiting on silence
+            return
+        }
+        val cleaned = cleanForSpeech(text)
+        if (cleaned.isBlank()) {
+            notifyDone()
+            return
+        }
+        val arabic = cleaned.any { it in '؀'..'ۿ' }
         val prefs = Prefs(context)
         val modelManager = ModelManager(context, prefs)
+        val finalPitch = pitch * prefs.voicePitch
 
         if (arabic && prefs.neuralVoiceEnabled &&
             modelManager.isDownloaded(ModelCatalog.VOICE_ID) && !neuralFailed
         ) {
-            speakNeural(context, text, rate)
+            // sherpa-onnx handles long text fine in one pass
+            speakNeural(context, cleaned, rate)
         } else {
+            speakChunkedAndroid(context, cleaned, arabic, rate, finalPitch)
+        }
+    }
+
+    /**
+     * Removes formatting the voice should never read: markdown symbols,
+     * emojis, URLs and leftover action tags.
+     */
+    fun cleanForSpeech(text: String): String {
+        var out = text
+        out = out.replace(Regex("\\[\\[[a-z_]+:?[^\\]]*\\]\\]"), " ") // action tags
+        out = out.replace(Regex("https?://\\S+"), " ") // URLs
+        out = out.replace(Regex("[*_`#>|]"), " ") // markdown
+        out = out.replace(
+            Regex("[\\uD83C-\\uDBFF\\uDC00-\\uDFFF\\u2600-\\u27BF\\uFE0F\\u2B50\\u2705\\u26A0\\u2139]+"),
+            " "
+        ) // emojis
+        out = out.replace(Regex("\\s+"), " ").trim()
+        return out
+    }
+
+    /**
+     * Splits a long reply into utterances of at most ~2 sentences so very
+     * long answers still play to the end on engines with length limits.
+     */
+    private fun splitForSpeech(text: String): List<String> {
+        if (text.length <= 220) return listOf(text)
+        val sentences = text.split(Regex("(?<=[.!؟?،؛])\\s+"))
+            .map { it.trim() }.filter { it.isNotEmpty() }
+        if (sentences.size <= 1) return listOf(text.take(400))
+        val chunks = mutableListOf<String>()
+        val sb = StringBuilder()
+        for (s in sentences) {
+            if (sb.length + s.length > 400 && sb.isNotEmpty()) {
+                chunks.add(sb.toString())
+                sb.clear()
+            }
+            sb.append(s).append(' ')
+        }
+        if (sb.isNotEmpty()) chunks.add(sb.toString())
+        return chunks.ifEmpty { listOf(text.take(400)) }
+    }
+
+    private fun speakChunkedAndroid(context: Context, text: String, arabic: Boolean, rate: Float, pitch: Float) {
+        val chunks = splitForSpeech(text)
+        if (chunks.size <= 1) {
             speakAndroid(context, text, arabic, rate, pitch)
+            return
+        }
+        init(context)
+        val engine = tts
+        if (engine == null || !ttsReady) {
+            notifyDone()
+            return
+        }
+        val locale = if (arabic) Locale("ar", "EG") else Locale.US
+        engine.language = locale
+        chooseBestVoice(engine, locale)?.let { engine.voice = it }
+        engine.setPitch(pitch)
+        engine.setSpeechRate(rate)
+        speaking = true
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String?) = notifyStart()
+            override fun onDone(utteranceId: String?) {
+                if (utteranceId?.startsWith("alpha_last") == true) {
+                    speaking = false
+                    notifyDone()
+                }
+            }
+
+            @Deprecated("deprecated")
+            override fun onError(utteranceId: String?) {
+                speaking = false
+                notifyDone()
+            }
+        })
+        chunks.forEachIndexed { i, chunk ->
+            val id = if (i == chunks.lastIndex) "alpha_last_${System.nanoTime()}"
+            else "alpha_part_${System.nanoTime()}_$i"
+            engine.speak(
+                chunk,
+                if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD,
+                null, id
+            )
+        }
+    }
+
+    /** Short tone: lets the user hear that background listening resumed. */
+    fun beep() {
+        runCatching {
+            val tone = android.media.ToneGenerator(
+                android.media.AudioManager.STREAM_NOTIFICATION, 60
+            )
+            tone.startTone(android.media.ToneGenerator.TONE_PROP_ACK, 120)
+            mainHandler.postDelayed({ runCatching { tone.release() } }, 300)
         }
     }
 

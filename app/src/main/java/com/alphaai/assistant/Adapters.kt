@@ -119,12 +119,23 @@ class CharactersAdapter(
 data class ChatMessage(
     val text: String,
     val isUser: Boolean,
-    val isTyping: Boolean = false
+    val isTyping: Boolean = false,
+    val time: Long = System.currentTimeMillis()
 )
 
 class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     private val messages = mutableListOf<ChatMessage>()
+
+    /** Chat text scale from Settings (0.85-1.30). */
+    var fontScale: Float = 1.0f
+        set(value) {
+            field = value
+            notifyDataSetChanged()
+        }
+
+    /** User-bubble long-press: edit & resend. */
+    var onEditResend: ((ChatMessage) -> Unit)? = null
 
     fun add(message: ChatMessage) {
         messages.add(message)
@@ -169,20 +180,43 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = messages[position]
-        // Long-press any bubble to copy it
         holder.itemView.setOnLongClickListener { view ->
-            val cm = view.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
-                as android.content.ClipboardManager
-            cm.setPrimaryClip(
-                android.content.ClipData.newPlainText("Alpha AI message", message.text)
-            )
-            android.widget.Toast.makeText(
-                view.context, view.context.getString(R.string.copied), android.widget.Toast.LENGTH_SHORT
-            ).show()
+            val copy: () -> Unit = {
+                val cm = view.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                    as android.content.ClipboardManager
+                cm.setPrimaryClip(
+                    android.content.ClipData.newPlainText("Alpha AI message", message.text)
+                )
+                android.widget.Toast.makeText(
+                    view.context, view.context.getString(R.string.copied), android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+            val editResend = onEditResend
+            if (message.isUser && editResend != null) {
+                // User bubble: offer Copy and Edit & resend
+                android.app.AlertDialog.Builder(view.context)
+                    .setItems(arrayOf("Copy", "Edit & resend")) { _, which ->
+                        when (which) {
+                            0 -> copy()
+                            1 -> editResend(message)
+                        }
+                    }
+                    .show()
+            } else {
+                copy()
+            }
             true
         }
         val textView = holder.itemView.findViewById<TextView>(R.id.messageText)
         textView.text = if (message.isTyping) "…" else message.text
+        textView.textSize = 15f * fontScale
+        val timeView = holder.itemView.findViewById<TextView>(R.id.messageTime)
+        if (message.isTyping) {
+            timeView.text = ""
+        } else {
+            timeView.text = java.text.SimpleDateFormat("h:mm a", java.util.Locale.US)
+                .format(java.util.Date(message.time))
+        }
     }
 
     companion object {

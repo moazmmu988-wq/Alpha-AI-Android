@@ -124,7 +124,35 @@ class ModelManager(private val context: Context, private val prefs: Prefs) {
             done += part.sizeBytes
             onProgress(done, total)
         }
+        // Chat models: verify the file really is a GGUF before calling it
+        // downloaded (a truncated/error-page download must not reach the engine).
+        if (ModelCatalog.modelById(targetId) != null && !verifyGguf(targetId)) {
+            deleteTarget(targetId)
+            throw ModelDownloadException("Downloaded file is not a valid GGUF model - please retry")
+        }
         prefs.setModelDownloaded(targetId, true)
+    }
+
+    /** Checks the GGUF magic bytes at the start of the model file. */
+    private fun verifyGguf(targetId: String): Boolean = runCatching {
+        val file = modelFile(targetId)
+        if (!file.exists() || file.length() < 4) return false
+        file.inputStream().use { input ->
+            val magic = ByteArray(4)
+            input.read(magic) == 4 &&
+                magic[0] == 'G'.code.toByte() && magic[1] == 'G'.code.toByte() &&
+                magic[2] == 'U'.code.toByte() && magic[3] == 'F'.code.toByte()
+        }
+    }.getOrDefault(false)
+
+    /** Deletes leftover .part files from interrupted downloads; returns freed bytes. */
+    fun cleanupPartials(): Long {
+        var freed = 0L
+        baseDir().walkTopDown().filter { it.isFile && it.name.endsWith(".part") }.forEach {
+            freed += it.length()
+            it.delete()
+        }
+        return freed
     }
 
     private fun downloadFile(

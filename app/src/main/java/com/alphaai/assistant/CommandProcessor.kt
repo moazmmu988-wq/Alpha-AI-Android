@@ -47,6 +47,90 @@ class CommandProcessor(private val context: Context) {
             matches(text, "flashlight", "torch", "كشاف", "الفلاش", "فلاش", "النور") ->
                 handleTorch(raw, ar)
 
+            // ---- v5 commands (order matters: before the generic "open" branch) ----
+
+            matches(text, "volume up", "raise volume", "علي الصوت", "علّي الصوت", "اعلى الصوت", "أعلى الصوت", "زود الصوت") ->
+                adjustVolume(1, ar)
+
+            matches(text, "volume down", "lower volume", "وطي الصوت", "وطّي الصوت", "اقلل الصوت", "نقص الصوت") ->
+                adjustVolume(-1, ar)
+
+            matches(text, "mute", "كتم الصوت", "اكتم الصوت", "سايلنت") ->
+                adjustVolume(0, ar)
+
+            matches(text, "play", "pause", "شغل الاغنية", "شغّل الأغنية", "وقف الاغنية", "وقّف الأغنية", "بلاي", "بوز") ->
+                mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, ar,
+                    if (ar) "تم ▶️⏸️" else "Done ▶️⏸️")
+
+            matches(text, "next song", "next track", "الاغنية اللي بعدها", "الأغنية اللي بعدها", "التالي") ->
+                mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_NEXT, ar,
+                    if (ar) "التالي ⏭️" else "Next ⏭️")
+
+            matches(text, "previous song", "previous track", "الاغنية اللي قبلها", "الأغنية اللي قبلها", "السابق") ->
+                mediaKey(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS, ar,
+                    if (ar) "السابق ⏮️" else "Previous ⏮️")
+
+            matches(text, "battery", "البطارية", "الشحن", "بطاريتي") ->
+                Result(true, batteryStatus(ar))
+
+            matches(text, "free storage", "storage left", "المساحة الفاضية", "المساحة", "مساحة الموبايل") ->
+                Result(true, storageStatus(ar))
+
+            matches(text, "free ram", "ram", "الرام", "الرام الفاضية", "الذاكرة") ->
+                Result(true, ramStatus(ar))
+
+            matches(text, "network", "internet status", "النت شغال", "فيه نت", "حالة النت", "الانترنت") ->
+                Result(true, networkStatus(ar))
+
+            matches(text, "app version", "your version", "اصدارك", "إصدارك", "انت اصدار كام") ->
+                Result(true, appVersionStatus(ar))
+
+            matches(text, "which model", "active model", "النموذج الشغال", "الموديل الشغال", "شغال بأي نموذج") ->
+                Result(true, activeModelStatus(ar))
+
+            matches(text, "open camera", "الكاميرا", "افتح الكاميرا", "افتحي الكاميرا", "هات صورة", "صورني") ->
+                launchIntent(
+                    Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),
+                    ar, "فتحت الكاميرا 📷", "Opening the camera 📷"
+                )
+
+            startsWithAny(text, "open website", "open site", "go to ", "افتح موقع ", "افتحي موقع ", "افتح سايت ") ->
+                openWebsite(stripPrefix(text, ar), ar)
+
+            startsWithAny(text, "share ", "شارك ", "شاركي ") ->
+                shareText(stripPrefix(text, ar), ar)
+
+            matches(text, "read clipboard", "what's copied", "اقرأ الحافظة", "اقري الحافظة", "ايه المنسوخ", "إيه المنسوخ") ->
+                Result(true, readClipboard(ar))
+
+            startsWithAny(text, "copy ", "انسخ ", "انسيخ ") ->
+                copyToClipboard(stripPrefix(text, ar), ar)
+
+            matches(text, "do not disturb", "dnd", "عدم الازعاج", "عدم الإزعاج", "وضع الصامت") ->
+                openPanel(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS,
+                    if (ar) "فتحت إعدادات عدم الإزعاج" else "Opening Do Not Disturb settings")
+
+            matches(text, "airplane mode", "وضع الطيران", "الطيران") ->
+                openPanel(Settings.ACTION_AIRPLANE_MODE_SETTINGS,
+                    if (ar) "فتحت إعدادات وضع الطيران" else "Opening airplane mode settings")
+
+            matches(text, "brightness", "سطوع", "السطوع", "ضوء الشاشة") ->
+                openPanel(Settings.ACTION_DISPLAY_SETTINGS,
+                    if (ar) "فتحت إعدادات الشاشة والسطوع" else "Opening display & brightness settings")
+
+            startsWithAny(text, "map ", "maps ", "الخريطة ", "خريطة ", "افتح الخريطة على ", "افتحي الخريطة على ") ->
+                openMap(stripPrefix(text, ar), ar)
+
+            matches(text, "power menu", "power dialog", "قائمة التشغيل", "قائمة الطاقة", "عايز اقفل الموبايل") ->
+                accessibilityAction(ar, { AccessibilityController.powerDialog() },
+                    if (ar) "فتحت قائمة الطاقة" else "Opened the power menu")
+
+            matches(text, "start background", "enable background", "شغل الخلفية", "شغّل الخلفية", "شغل الاستماع", "اسمعني في الخلفية") ->
+                toggleBackground(true, ar)
+
+            matches(text, "stop background", "disable background", "وقف الخلفية", "وقّف الخلفية", "قفل الخلفية", "بطء الاستماع") ->
+                toggleBackground(false, ar)
+
             startsWithAny(text, "open ", "launch ", "start ", "افتح ", "افتحي ", "شغل ", "شغّل ", "شغلي ") ->
                 openApp(stripPrefix(text, ar), ar)
 
@@ -141,6 +225,191 @@ class CommandProcessor(private val context: Context) {
     }
 
     // ---------- command handlers ----------
+
+    // ---------- v5 command handlers ----------
+
+    private fun adjustVolume(direction: Int, ar: Boolean): Result = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        when (direction) {
+            0 -> am.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC,
+                android.media.AudioManager.ADJUST_MUTE,
+                android.media.AudioManager.FLAG_SHOW_UI
+            )
+            else -> am.adjustStreamVolume(
+                android.media.AudioManager.STREAM_MUSIC,
+                if (direction > 0) android.media.AudioManager.ADJUST_RAISE
+                else android.media.AudioManager.ADJUST_LOWER,
+                android.media.AudioManager.FLAG_SHOW_UI
+            )
+        }
+        Result(
+            true, when {
+                direction > 0 -> if (ar) "عليت الصوت 🔊" else "Volume up 🔊"
+                direction < 0 -> if (ar) "وطيت الصوت 🔉" else "Volume down 🔉"
+                else -> if (ar) "الصوت اتكتم 🔇" else "Muted 🔇"
+            }
+        )
+    }.getOrElse {
+        Result(true, if (ar) "مقدرتش أتحكم في الصوت" else "Couldn't change the volume")
+    }
+
+    private fun mediaKey(keyCode: Int, ar: Boolean, reply: String): Result = runCatching {
+        val am = context.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val down = android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, keyCode)
+        val up = android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, keyCode)
+        am.dispatchMediaKeyEvent(down)
+        am.dispatchMediaKeyEvent(up)
+        Result(true, reply)
+    }.getOrElse {
+        Result(true, if (ar) "مفيش مشغل وسائط شغال دلوقتي" else "No media player is active right now")
+    }
+
+    private fun batteryStatus(ar: Boolean): String = runCatching {
+        val bm = context.getSystemService(Context.BATTERY_SERVICE) as android.os.BatteryManager
+        val level = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        if (ar) "البطارية $level% 🔋" else "Battery is at $level% 🔋"
+    }.getOrElse { if (ar) "مش قادر أقرا البطارية" else "Can't read the battery level" }
+
+    private fun storageStatus(ar: Boolean): String = runCatching {
+        val free = android.os.StatFs(context.filesDir.absolutePath).availableBytes
+        if (ar) "المساحة الفاضية: ${ModelCatalog.formatSize(free)}" else "Free storage: ${ModelCatalog.formatSize(free)}"
+    }.getOrElse { if (ar) "مش قادر أقرا المساحة" else "Can't read storage" }
+
+    private fun ramStatus(ar: Boolean): String = runCatching {
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val info = android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(info)
+        if (ar) "الرام الفاضية: ${ModelCatalog.formatSize(info.availMem)} من ${ModelCatalog.formatSize(info.totalMem)}"
+        else "Free RAM: ${ModelCatalog.formatSize(info.availMem)} of ${ModelCatalog.formatSize(info.totalMem)}"
+    }.getOrElse { if (ar) "مش قادر أقرا الرام" else "Can't read RAM" }
+
+    private fun networkStatus(ar: Boolean): String = runCatching {
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val caps = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        when {
+            caps == null -> if (ar) "مفيش نت دلوقتي ❌" else "No internet right now ❌"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ->
+                if (ar) "النت شغال على الواي فاي ✅" else "Online on Wi-Fi ✅"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) ->
+                if (ar) "النت شغال على باقة الموبايل ✅" else "Online on mobile data ✅"
+            else -> if (ar) "النت شغال ✅" else "Online ✅"
+        }
+    }.getOrElse { if (ar) "مش قادر أشوف حالة النت" else "Can't check the network" }
+
+    private fun appVersionStatus(ar: Boolean): String = runCatching {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        if (ar) "أنا Alpha AI إصدار ${info.versionName} 🤖" else "I'm Alpha AI version ${info.versionName} 🤖"
+    }.getOrElse { "Alpha AI" }
+
+    private fun activeModelStatus(ar: Boolean): String = runCatching {
+        val prefs = Prefs(context)
+        val manager = ModelManager(context, prefs)
+        val model = manager.activeModel() ?: manager.anyDownloadedModel()
+        when {
+            model != null ->
+                if (ar) "النموذج الشغال: ${model.displayName} (${model.quant}) - بيرد من غير نت"
+                else "Active model: ${model.displayName} (${model.quant}) - answers offline"
+            prefs.apiKey.isNotBlank() ->
+                if (ar) "مفيش نموذج محلي - شغال بالـ cloud API" else "No local model - using the cloud API"
+            else ->
+                if (ar) "مفيش نموذج شغال - نزل واحد من تاب Models" else "No model yet - download one from the Models tab"
+        }
+    }.getOrElse { if (ar) "مش قادر أشوف النموذج" else "Can't check the model" }
+
+    private fun launchIntent(intent: Intent, ar: Boolean, arReply: String, enReply: String): Result =
+        runCatching {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+            Result(true, if (ar) arReply else enReply)
+        }.getOrElse {
+            Result(true, if (ar) "مقدرتش أفتحها دلوقتي" else "Couldn't open that right now")
+        }
+
+    private fun openWebsite(query: String, ar: Boolean): Result {
+        var site = query.trim()
+        if (site.isEmpty()) {
+            return Result(true, if (ar) "قولي اسم الموقع" else "Tell me the site")
+        }
+        if (!site.startsWith("http")) site = "https://$site"
+        if (!site.substringAfter("http").contains(".")) site = "$site.com"
+        return launchIntent(
+            Intent(Intent.ACTION_VIEW, Uri.parse(site)),
+            ar, "فتحت الموقع 🌐", "Opening the site 🌐"
+        )
+    }
+
+    private fun shareText(text: String, ar: Boolean): Result {
+        if (text.isBlank()) {
+            return Result(true, if (ar) "قولي أشارك إيه" else "Tell me what to share")
+        }
+        return launchIntent(
+            Intent.createChooser(
+                Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_TEXT, text)
+                }, null
+            ),
+            ar, "فتحت المشاركة 📤", "Opening share 📤"
+        )
+    }
+
+    private fun readClipboard(ar: Boolean): String = runCatching {
+        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        val text = cm.primaryClip?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)?.coerceToText(context)?.toString()
+        when {
+            text.isNullOrBlank() -> if (ar) "الحافظة فاضية" else "The clipboard is empty"
+            ar -> "المنسوخ دلوقتي: $text"
+            else -> "Clipboard says: $text"
+        }
+    }.getOrElse { if (ar) "مش قادر أقرا الحافظة" else "Can't read the clipboard" }
+
+    private fun copyToClipboard(text: String, ar: Boolean): Result {
+        if (text.isBlank()) {
+            return Result(true, if (ar) "قولي أنسخ إيه" else "Tell me what to copy")
+        }
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+            cm.setPrimaryClip(android.content.ClipData.newPlainText("Alpha AI", text))
+            Result(true, if (ar) "اتنسخ ✅" else "Copied ✅")
+        }.getOrElse {
+            Result(true, if (ar) "مقدرتش أنسخ" else "Couldn't copy")
+        }
+    }
+
+    private fun openMap(query: String, ar: Boolean): Result {
+        if (query.isBlank()) {
+            return Result(true, if (ar) "قولي عايز الخريطة على فين" else "Tell me where to show on the map")
+        }
+        val uri = Uri.parse("geo:0,0?q=" + Uri.encode(query))
+        return launchIntent(
+            Intent(Intent.ACTION_VIEW, uri),
+            ar, "فتحت الخريطة على $query 🗺️" else "Opening the map for $query 🗺️"
+        )
+    }
+
+    private fun toggleBackground(on: Boolean, ar: Boolean): Result {
+        val prefs = Prefs(context)
+        return if (on) {
+            val hasBrain = ModelManager(context, prefs).activeModel() != null ||
+                ModelManager(context, prefs).anyDownloadedModel() != null ||
+                prefs.apiKey.isNotBlank()
+            if (!hasBrain) {
+                Result(true, if (ar) "نزل نموذج من تاب Models الأول عشان وضع الخلفية يشتغل"
+                else "Download a model from the Models tab first")
+            } else {
+                prefs.backgroundListening = true
+                AssistantService.start(context)
+                Result(true, if (ar) "وضع الخلفية اشتغل - هسمعك وانت بره التطبيق 👂"
+                else "Background mode on - I'm listening outside the app 👂")
+            }
+        } else {
+            prefs.backgroundListening = false
+            AssistantService.stop(context)
+            Result(true, if (ar) "وضع الخلفية اتقفل" else "Background mode off")
+        }
+    }
 
     private fun tellTime(ar: Boolean): String {
         val time = SimpleDateFormat("h:mm a", Locale.US).format(Date())

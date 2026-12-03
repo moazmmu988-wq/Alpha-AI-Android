@@ -253,7 +253,7 @@ class ChatActivity : AppCompatActivity() {
             if (ar) "حجم الخط: ${(prefs.chatFontScale * 100).toInt()}%" else "Font size: ${(prefs.chatFontScale * 100).toInt()}%",
             if (ar) "قوالب سريعة ✍️" else "Quick templates ✍️",
             if (ar) "الأوامر الصوتية 🗣️" else "Voice commands 🗣️",
-            if (ar) "تبديل الموديل 🔄" else "Switch model 🔄",
+            if (ar) "الموديل السحابي ☁️" else "Cloud model ☁️",
             if (ar) (if (prefs.quickMode) "وضع السرعة: شغال ⚡" else "وضع السرعة: مقفول ⚡")
             else (if (prefs.quickMode) "Quick mode: on ⚡" else "Quick mode: off ⚡"),
             if (ar) "اسكت / وقف الكلام 🔇" else "Stop speaking 🔇",
@@ -714,10 +714,9 @@ class ChatActivity : AppCompatActivity() {
                 is AiClient.Result.BadKey -> {
                     addAiMessage(
                         "${res.detail}\n" +
-                            "الرد ده مش من الموديل - دي مشكلة في المفتاح. " +
-                            "هرد عليك من الجهاز دلوقتي 📱"
+                            "دي مشكلة في المفتاح نفسه - افتح تاب More > المزوّد " +
+                            "والصق مفتاح صحيح من Google AI Studio."
                     )
-                    needsConnection()
                 }
                 is AiClient.Result.RateLimited -> {
                     val wait = res.retryAfterSec?.let { " (استنى $it ثانية)" } ?: ""

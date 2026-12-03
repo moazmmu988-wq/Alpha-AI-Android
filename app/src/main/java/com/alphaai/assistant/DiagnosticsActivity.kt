@@ -290,13 +290,10 @@ class DiagnosticsActivity : AppCompatActivity() {
         am.getMemoryInfo(info)
         val total = ModelCatalog.formatSize(info.totalMem)
         val avail = ModelCatalog.formatSize(info.availMem)
-        val heavy = false
-        return if (avail.isNotEmpty() && info.availMem > 900_000_000L) Check(
+        return if (info.availMem > 900_000_000L) Check(
             "الرام", PASS, "فاضي $avail من $total ✅"
         ) else Check(
-            "الرام", if (heavy) WARN else PASS,
-            "فاضي $avail من $total" +
-                if (heavy) " - الموديل الحالي ممكن يبقى تقيل، شغّل وضع التوفير من الإعدادات." else ""
+            "الرام", PASS, "فاضي $avail من $total - قليل شوية بس مش مشكلة، الردود بتيجي من السحابة."
         )
     }
 

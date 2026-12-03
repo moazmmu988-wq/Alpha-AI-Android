@@ -28,7 +28,7 @@ import kotlinx.coroutines.launch
  * Background mode: a foreground service with a persistent notification that
  * keeps the microphone listening for commands and questions. While the
  * assistant is speaking (TTS), listening is paused and resumes afterwards.
- * Everything runs on-device: commands, then the downloaded local model.
+ * Commands run on-device; replies come from the cloud (AiClient).
  */
 class AssistantService : Service(), VoiceManager.Listener {
 

@@ -38,7 +38,7 @@ object ComposeFlow {
         }
         val opened = CommandProcessor(context).process("افتح $app")
         if (!opened.handled) return "مش عارف أفتح $app."
-        wait(1400)
+        pause(1400)
 
         // Search for the conversation by name instead of scrolling a list
         val searchOpened = SEARCH_WORDS.any { label ->
@@ -47,9 +47,9 @@ object ComposeFlow {
         if (!searchOpened) {
             return "فتحت $app، بس مش لاقي خانة بحث. افتح المحادثة بنفسك وأنا أكتب فيها."
         }
-        wait(500)
+        pause(500)
         ScreenReader.typeInto(chat, null, true)
-        wait(1200)
+        pause(1200)
 
         val screen = ScreenReader.snapshot()
         val hits = screen.lines()
@@ -69,7 +69,7 @@ object ComposeFlow {
         if (!opened2.startsWith("دوست")) {
             return "لاقيت \"$chat\" بس مش قادر أفتحها. افتحها بنفسك وأنا أكتب."
         }
-        wait(900)
+        pause(900)
         val typed = ScreenReader.typeInto(text, null, true)
         if (!typed.startsWith("كتبت")) {
             return "فتحت \"$chat\" بس مش لاقي خانة الكتابة. قولي وأنا أحاول تاني."
@@ -104,7 +104,7 @@ object ComposeFlow {
         }
     }
 
-    private fun wait(ms: Long) {
+    private fun pause(ms: Long) {
         runCatching { Thread.sleep(ms) }
     }
 }

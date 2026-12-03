@@ -231,7 +231,7 @@ class DiagnosticsActivity : AppCompatActivity() {
     }
 
     private suspend fun ttsCheck(): Check = withContext(Dispatchers.IO) {
-        VoiceManager.init(this)
+        VoiceManager.init(this@DiagnosticsActivity)
         // The engine binds asynchronously; give it a moment before judging it.
         val deadline = System.currentTimeMillis() + 2500
         while (!VoiceManager.engineReady() && System.currentTimeMillis() < deadline) {
@@ -267,15 +267,16 @@ class DiagnosticsActivity : AppCompatActivity() {
                 "اسمح"
             ) { permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) }
         }
+        val ctx = this@DiagnosticsActivity
         val started = runCatching {
             ContextCompat.startForegroundService(
-                this, Intent(this, InferenceGuardService::class.java)
+                ctx, Intent(ctx, InferenceGuardService::class.java)
             )
             true
         }.getOrDefault(false)
         // Stop it again immediately: this was a liveness test, not a job.
         Thread.sleep(400)
-        InferenceGuardService.stop(this)
+        InferenceGuardService.stop(ctx)
         if (started) Check("خدمة الخلفية", PASS, "بتشتغل ✅ (دي اللي بتحمي التوليد من القتل)")
         else Check(
             "خدمة الخلفية", FAIL,

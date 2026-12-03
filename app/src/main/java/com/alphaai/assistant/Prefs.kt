@@ -66,6 +66,11 @@ class Prefs(context: Context) {
      * "خليها على الجهاز بس" for the whole chat: nothing leaves the phone even
      * when a cloud key is set.
      */
+    /** Offline safety net: answer from the phone model when the cloud fails. */
+    var allowLocalFallback: Boolean
+        get() = sp.getBoolean(KEY_LOCAL_FALLBACK, true)
+        set(value) = sp.edit().putBoolean(KEY_LOCAL_FALLBACK, value).apply()
+
     var chatLocalOnly: Boolean
         get() = sp.getBoolean(KEY_CHAT_LOCAL_ONLY, false)
         set(value) = sp.edit().putBoolean(KEY_CHAT_LOCAL_ONLY, value).apply()
@@ -527,6 +532,7 @@ class Prefs(context: Context) {
         private const val KEY_CLOUD_PROVIDER = "cloud_provider"
         private const val KEY_CLOUD_MODEL = "cloud_model"
         private const val KEY_CHAT_LOCAL_ONLY = "chat_local_only"
+        private const val KEY_LOCAL_FALLBACK = "local_fallback"
         private const val KEY_FAVORITES = "favorite_messages"
         private const val KEY_SELECTED_VOICE = "selected_voice_name"
         private const val KEY_UPDATE_CHECK_DAY = "update_check_day"

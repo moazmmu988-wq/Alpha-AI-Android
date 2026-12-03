@@ -56,6 +56,12 @@
             android:name=".MoreActivity"
             android:exported="false" />
 
+        <!-- Step-by-step cloud key setup with a real test request -->
+        <activity
+            android:name=".CloudSetupActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- Live self-test: every capability checked on the device -->
         <activity
             android:name=".DiagnosticsActivity"

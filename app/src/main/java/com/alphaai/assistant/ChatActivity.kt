@@ -947,7 +947,9 @@ class ChatActivity : AppCompatActivity() {
      * key or a dead network falls back to the on-device model instead of being
      * printed as if the assistant had answered.
      */
-    private fun chatCloud(text: String, fallback: ModelCatalog.LocalModel?) {
+    private fun chatCloud(text: String, requested: ModelCatalog.LocalModel?) {
+        // The offline safety net can be switched off entirely by the user
+        val fallback = if (prefs.allowLocalFallback) requested else null
         lastUserText = text
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)

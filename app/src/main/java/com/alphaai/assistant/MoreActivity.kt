@@ -319,6 +319,9 @@ class MoreActivity : AppCompatActivity() {
             }
         }
         binding.cloudModelsButton.setOnClickListener { pickCloudModel() }
+        binding.cloudSetupButton.setOnClickListener {
+            startActivity(Intent(this, CloudSetupActivity::class.java))
+        }
         binding.cloudLocalOnlySwitch.isChecked = prefs.chatLocalOnly
         binding.cloudLocalOnlySwitch.setOnCheckedChangeListener { _, checked ->
             prefs.chatLocalOnly = checked

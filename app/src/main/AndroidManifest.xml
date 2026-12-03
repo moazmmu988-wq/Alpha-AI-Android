@@ -15,6 +15,17 @@
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
+    <!-- Android 11+ hides installed apps unless the app says what it queries.
+         Without this, the launcher list comes back almost empty and every app
+         looks "not installed" - including WhatsApp. This is the narrow form:
+         only apps that answer MAIN/LAUNCHER become visible. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AlphaApp"
         android:label="@string/app_name"

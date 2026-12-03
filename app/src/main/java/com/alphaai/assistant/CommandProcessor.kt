@@ -666,8 +666,9 @@ class CommandProcessor(private val context: Context) {
                 @Suppress("DEPRECATION")
                 pm.getInstalledApplications(0)
             }
-            val names = apps
-                .filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+            val launchable = apps.filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+            AppLog.add("apps", "visible=${apps.size} launchable=${launchable.size}")
+            val names = launchable
                 .map { pm.getApplicationLabel(it).toString() }
                 .distinct()
                 .sorted()
@@ -698,13 +699,32 @@ class CommandProcessor(private val context: Context) {
             }
             val match = findBestApp(pm, apps, query)
             if (match == null) {
-                Result(true, if (ar) "مش لاقي تطبيق اسمه \"$query\" على الموبايل" else "I can't find an app called \"$query\"")
+                // Never claim an app is not installed: visibility can hide it,
+                // and he uses WhatsApp every day. Offer the closest names.
+                val near = suggestApps(pm, apps, query)
+                if (near.isNotEmpty()) {
+                    Result(
+                        true,
+                        if (ar) "مفيش تطبيق بالاسم ده ظاهر ليّا. تقصد: ${near.joinToString("، ")}؟"
+                        else "I can't see an app by that name. Did you mean: ${near.joinToString(", ")}?"
+                    )
+                } else {
+                    Result(
+                        true,
+                        if (ar) "مش شايف أي تطبيق بالاسم ده. قولي اسمه زي ما هو مكتوب على الشاشة."
+                        else "I can't see an app by that name. Tell me the name as it appears on the screen."
+                    )
+                }
             } else {
                 val label = pm.getApplicationLabel(match).toString()
-                val intent = pm.getLaunchIntentForPackage(match.packageName)!!
-                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                launch(intent)
-                Result(true, if (ar) "فتحت $label ✅" else "Opening $label ✅")
+                val intent = pm.getLaunchIntentForPackage(match.packageName)
+                if (intent == null) {
+                    Result(true, if (ar) "$label مش بتتفتح من هنا" else "$label cannot be opened from here")
+                } else {
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    launch(intent)
+                    Result(true, if (ar) "فتحت $label ✅" else "Opening $label ✅")
+                }
             }
         } catch (e: Exception) {
             Result(true, if (ar) "حصلت مشكلة وأنا بفتح التطبيق" else "Something went wrong opening the app")
@@ -722,17 +742,17 @@ class CommandProcessor(private val context: Context) {
         apps: List<android.content.pm.ApplicationInfo>,
         queryRaw: String
     ): android.content.pm.ApplicationInfo? {
-        val query = normalizeArabic(queryRaw)
+        val query = stripArticle(normalizeArabic(queryRaw))
         if (query.isBlank()) return null
         val launchable = apps.filter { pm.getLaunchIntentForPackage(it.packageName) != null }
         APP_ALIASES.forEach { (pkgPart, aliases) ->
-            if (aliases.any { normalizeArabic(it) == query }) {
+            if (aliases.any { stripArticle(normalizeArabic(it)) == query }) {
                 launchable.firstOrNull { it.packageName.contains(pkgPart, ignoreCase = true) }
                     ?.let { return it }
             }
         }
         launchable.firstOrNull { app ->
-            val label = normalizeArabic(pm.getApplicationLabel(app).toString())
+            val label = stripArticle(normalizeArabic(pm.getApplicationLabel(app).toString()))
             label.contains(query) || app.packageName.contains(query, ignoreCase = true)
         }?.let { return it }
         return launchable
@@ -743,10 +763,46 @@ class CommandProcessor(private val context: Context) {
             ?.first
     }
 
+    /** Up to three closest app names, for "تقصد ...؟" instead of a denial. */
+    private fun suggestApps(
+        pm: PackageManager,
+        apps: List<android.content.pm.ApplicationInfo>,
+        queryRaw: String
+    ): List<String> {
+        return runCatching {
+            val query = stripArticle(normalizeArabic(queryRaw))
+            apps.filter { pm.getLaunchIntentForPackage(it.packageName) != null }
+                .map { pm.getApplicationLabel(it).toString() to it.packageName }
+                .map { (label, pkg) ->
+                    val l = stripArticle(normalizeArabic(label))
+                    val p = normalizeArabic(pkg)
+                    val d = minOf(
+                        editDistance(l.take(query.length + 2), query),
+                        editDistance(p.take(query.length + 2), query)
+                    )
+                    Triple(label, pkg, d)
+                }
+                .sortedBy { it.third }
+                .take(3)
+                .map { it.first }
+                .distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Arabic names arrive with the definite article ("الواتس", "اليوتيوب"),
+     * and the article is not part of the name: strip it before comparing.
+     */
+    private fun stripArticle(text: String): String {
+        if (text.length > 3 && text.startsWith("ال")) return text.substring(2)
+        return text
+    }
+
     /** Drops Arabic diacritics and unifies alef/ya/ta-marbuta variants. */
     private fun normalizeArabic(text: String): String =
         text.lowercase(Locale.US)
             .replace(Regex("[\\u064B-\\u0652]"), "")
+            .replace("\u0640", "")
             .replace('\u0623', '\u0627').replace('\u0625', '\u0627').replace('\u0622', '\u0627')
             .replace('\u0649', '\u064A').replace('\u0629', '\u0647')
             .replace(Regex("[^\\p{L}\\p{N}]+"), "")
@@ -770,11 +826,13 @@ class CommandProcessor(private val context: Context) {
     }
 
     private val APP_ALIASES: Map<String, List<String>> = mapOf(
-        "whatsapp" to listOf("واتس", "واتساب", "وتس", "whatsapp", "whats app"),
+        "whatsapp" to listOf(
+            "واتس", "واتساب", "وتس", "واتس اب", "الواتس", "الواتساب", "whatsapp", "whats app"
+        ),
         "facebook" to listOf("فيسبوك", "فيس", "facebook"),
         "instagram" to listOf("انستجرام", "انستا", "انستقرام", "instagram", "insta"),
         "youtube" to listOf("يوتيوب", "youtube"),
-        "telegram" to listOf("تليجرام", "تلجرام", "تيليجرام", "telegram"),
+        "telegram" to listOf("تليجرام", "تلجرام", "تيليجرام", "تليغرام", "telegram"),
         "tiktok" to listOf("تيك توك", "تيكتوك", "tiktok"),
         "twitter" to listOf("تويتر", "twitter"),
         "com.google.android.gm" to listOf("جيميل", "gmail", "ايميل"),
@@ -785,7 +843,10 @@ class CommandProcessor(private val context: Context) {
         "dialer" to listOf("التليفون", "phone", "dialer"),
         "mms" to listOf("الرسايل", "رسايل", "messages", "sms"),
         "spotify" to listOf("سبوتيفاي", "spotify"),
-        "photos" to listOf("الصور", "photos", "gallery")
+        "photos" to listOf("الصور", "معرض", "المعرض", "photos", "gallery"),
+        "clock" to listOf("الساعة", "ساعة", "clock", "alarm"),
+        "calendar" to listOf("التقويم", "calendar"),
+        "com.android.vending" to listOf("بلاي ستور", "متجر بلاي", "play store", "play")
     )
 
     private fun callContact(targetRaw: String, original: String, ar: Boolean): Result {

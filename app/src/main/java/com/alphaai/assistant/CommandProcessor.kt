@@ -80,8 +80,64 @@ class CommandProcessor(private val context: Context) {
             matches(text, "open settings", "الاعدادات", "الإعدادات", "settings") ->
                 openPanel(Settings.ACTION_SETTINGS, if (ar) "فتحت الإعدادات" else "Opening settings")
 
+            matches(text, "go back", "back", "ارجع", "ارجعي", "رجوع") ->
+                accessibilityAction(ar, { AccessibilityController.back() }, if (ar) "رجعت خطوة لورا" else "Went back")
+
+            matches(text, "go home", "home screen", "الرئيسية", "الشاشة الرئيسية", "روح الهوم") ->
+                accessibilityAction(ar, { AccessibilityController.home() }, if (ar) "رحت للشاشة الرئيسية" else "Went home")
+
+            matches(text, "recent apps", "recents", "التطبيقات المفتوحة", "المهام") ->
+                accessibilityAction(ar, { AccessibilityController.recents() }, if (ar) "فتحت التطبيقات المفتوحة" else "Opened recent apps")
+
+            matches(text, "open notifications", "notifications", "الاشعارات", "الإشعارات", "النوتيفيكشن") ->
+                accessibilityAction(ar, { AccessibilityController.notifications() }, if (ar) "فتحت الإشعارات" else "Opened notifications")
+
+            matches(text, "quick settings", "الاعدادات السريعة", "الإعدادات السريعة") ->
+                accessibilityAction(ar, { AccessibilityController.quickSettings() }, if (ar) "فتحت الإعدادات السريعة" else "Opened quick settings")
+
+            matches(text, "lock the phone", "lock screen", "اقفل الشاشة", "اقفلي الشاشة", "اقفل الموبايل") ->
+                accessibilityAction(ar, { AccessibilityController.lockScreen() }, if (ar) "قفلت الشاشة" else "Screen locked")
+
+            matches(text, "screenshot", "take a screenshot", "سكرين شوت", "لقطة شاشة", "خد سكرين") ->
+                accessibilityAction(ar, { AccessibilityController.takeScreenshot() }, if (ar) "خدت لقطة شاشة" else "Took a screenshot")
+
+            matches(text, "scroll down", "انزل تحت", "انزلي تحت", "اسكرول تحت") ->
+                accessibilityAction(ar, { AccessibilityController.scroll(true) }, if (ar) "نزلت لتحت" else "Scrolled down")
+
+            matches(text, "scroll up", "اطلع فوق", "اطلعي فوق", "اسكرول فوق") ->
+                accessibilityAction(ar, { AccessibilityController.scroll(false) }, if (ar) "طلعت لفوق" else "Scrolled up")
+
+            startsWithAny(text, "type ", "اكتب ", "اكتبي ") ->
+                typeIntoFocused(stripPrefix(text, ar), ar)
+
             else -> Result(false, "")
         }
+    }
+
+    // ---------- accessibility-backed commands ----------
+
+    private fun accessibilityAction(ar: Boolean, action: () -> Boolean, doneReply: String): Result {
+        if (!AccessibilityController.isEnabled()) {
+            return Result(
+                true,
+                if (ar) "التحكم ده محتاج تفعّل خدمة Alpha AI في الإعدادات > إمكانية الوصول الأول"
+                else "This needs the Alpha AI accessibility service enabled in Settings > Accessibility first"
+            )
+        }
+        val ok = action()
+        return Result(
+            true,
+            if (ok) doneReply
+            else if (ar) "مقدرتش أنفذها دلوقتي" else "I couldn't do that right now"
+        )
+    }
+
+    private fun typeIntoFocused(text: String, ar: Boolean): Result {
+        if (text.isBlank()) {
+            return Result(true, if (ar) "قولي أكتب إيه" else "Tell me what to type")
+        }
+        return accessibilityAction(ar, { AccessibilityController.typeText(text) },
+            if (ar) "كتبتها" else "Typed it")
     }
 
     // ---------- command handlers ----------

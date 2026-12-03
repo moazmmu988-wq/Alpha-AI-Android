@@ -42,4 +42,25 @@
     <string name="voice_language">Voice language</string>
     <string name="models_title">AI Models</string>
     <string name="about_title">About</string>
+
+    <!-- v4 -->
+    <string name="accessibility_desc">Lets Alpha AI perform phone actions you ask for: go back, home, recent apps, open notifications, lock the screen, take screenshots, scroll and type text on your behalf.</string>
+    <string name="app_language_title">App language</string>
+    <string name="lang_system">System</string>
+    <string name="phone_control_title">Phone control</string>
+    <string name="phone_control_explain">Enable the Alpha AI accessibility service so the assistant can tap, scroll, type, go back/home, lock the screen and more when you ask. Android requires enabling it once in system settings.</string>
+    <string name="phone_control_enabled">Phone control is enabled ✓</string>
+    <string name="enable_phone_control">Enable phone control</string>
+    <string name="extra_prompt_title">Character boost prompt</string>
+    <string name="extra_prompt_explain">Extra instructions added on top of the selected character. They improve its behavior without changing who it is.</string>
+    <string name="wifi_only">Download models on Wi-Fi only</string>
+    <string name="voice_speed">Voice speed</string>
+    <string name="keep_screen_on">Keep screen on while chatting</string>
+    <string name="wake_word_title">Background wake word</string>
+    <string name="wake_word_explain">In background mode, only react when you start with \"Alpha\" / \"ألفا\".</string>
+    <string name="background_persona">Background character</string>
+    <string name="new_chat">New chat</string>
+    <string name="stop_speaking">Stop</string>
+    <string name="regenerate">Regenerate</string>
+    <string name="copied">Copied ✓</string>
 </resources>

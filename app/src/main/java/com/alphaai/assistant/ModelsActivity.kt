@@ -68,7 +68,8 @@ class ModelsActivity : AppCompatActivity() {
 
     private fun refreshStorage() {
         binding.storageText.text =
-            "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())}. " +
+            "On-device files: ${ModelCatalog.formatSize(modelManager.storageUsedBytes())} · " +
+                "Free: ${ModelCatalog.formatSize(modelManager.freeBytes())}. " +
                 "This phone has ${ModelCatalog.formatSize(deviceRamBytes())} RAM - " +
                 "recommended: ${ModelCatalog.modelById(recommendedId)?.displayName}. " +
                 "One model works with all characters."

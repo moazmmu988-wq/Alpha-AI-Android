@@ -59,6 +59,30 @@
         </LinearLayout>
 
         <ImageButton
+            android:id="@+id/regenerateButton"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_refresh"
+            android:contentDescription="Regenerate" />
+
+        <ImageButton
+            android:id="@+id/stopSpeakButton"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_stop"
+            android:contentDescription="Stop speaking" />
+
+        <ImageButton
+            android:id="@+id/newChatButton"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:background="?attr/selectableItemBackgroundBorderless"
+            android:src="@drawable/ic_add"
+            android:contentDescription="New chat" />
+
+        <ImageButton
             android:id="@+id/ttsToggle"
             android:layout_width="42dp"
             android:layout_height="42dp"

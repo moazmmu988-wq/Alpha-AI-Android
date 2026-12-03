@@ -51,6 +51,51 @@ class Prefs(context: Context) {
         get() = sp.getFloat(KEY_TEMPERATURE, 0.7f)
         set(value) = sp.edit().putFloat(KEY_TEMPERATURE, value.coerceIn(0f, 2f)).apply()
 
+    var genTopP: Float
+        get() = sp.getFloat(KEY_TOP_P, 0.9f)
+        set(value) = sp.edit().putFloat(KEY_TOP_P, value.coerceIn(0.05f, 1f)).apply()
+
+    var genTopK: Int
+        get() = sp.getInt(KEY_TOP_K, 40)
+        set(value) = sp.edit().putInt(KEY_TOP_K, value.coerceIn(0, 200)).apply()
+
+    var genSeed: Int
+        get() = sp.getInt(KEY_SEED, -1)
+        set(value) = sp.edit().putInt(KEY_SEED, value).apply()
+
+    /** "system", "ar" or "en" - the app's UI language. */
+    var appLanguage: String
+        get() = sp.getString(KEY_APP_LANG, "system") ?: "system"
+        set(value) = sp.edit().putString(KEY_APP_LANG, value).apply()
+
+    /** Only download models on unmetered (Wi-Fi) connections. */
+    var wifiOnlyDownloads: Boolean
+        get() = sp.getBoolean(KEY_WIFI_ONLY, false)
+        set(value) = sp.edit().putBoolean(KEY_WIFI_ONLY, value).apply()
+
+    /** Global voice speed multiplier for spoken replies. */
+    var voiceSpeed: Float
+        get() = sp.getFloat(KEY_VOICE_SPEED, 1.0f)
+        set(value) = sp.edit().putFloat(KEY_VOICE_SPEED, value.coerceIn(0.5f, 2f)).apply()
+
+    /** Keep the screen on while a chat is open. */
+    var keepScreenOn: Boolean
+        get() = sp.getBoolean(KEY_KEEP_SCREEN_ON, false)
+        set(value) = sp.edit().putBoolean(KEY_KEEP_SCREEN_ON, value).apply()
+
+    /** In background mode, only react when the phrase starts with "alpha"/"ألفا". */
+    var wakeWordEnabled: Boolean
+        get() = sp.getBoolean(KEY_WAKE_WORD, false)
+        set(value) = sp.edit().putBoolean(KEY_WAKE_WORD, value).apply()
+
+    // ---- per-persona extra prompt (augments, never replaces, the persona) ----
+
+    fun extraPrompt(personaName: String): String =
+        sp.getString(KEY_EXTRA_PREFIX + personaName, "") ?: ""
+
+    fun setExtraPrompt(personaName: String, text: String) =
+        sp.edit().putString(KEY_EXTRA_PREFIX + personaName, text).apply()
+
     var permissionsAsked: Boolean
         get() = sp.getBoolean(KEY_PERMS_ASKED, false)
         set(value) = sp.edit().putBoolean(KEY_PERMS_ASKED, value).apply()
@@ -110,6 +155,15 @@ class Prefs(context: Context) {
         private const val KEY_CONTEXT_SIZE = "gen_context_size"
         private const val KEY_THREADS = "gen_threads"
         private const val KEY_TEMPERATURE = "gen_temperature"
+        private const val KEY_TOP_P = "gen_top_p"
+        private const val KEY_TOP_K = "gen_top_k"
+        private const val KEY_SEED = "gen_seed"
+        private const val KEY_APP_LANG = "app_language"
+        private const val KEY_WIFI_ONLY = "wifi_only_downloads"
+        private const val KEY_VOICE_SPEED = "voice_speed"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_WAKE_WORD = "wake_word_enabled"
+        private const val KEY_EXTRA_PREFIX = "extra_prompt_"
         private const val KEY_PERMS_ASKED = "permissions_asked"
         private const val KEY_ACTIVE_MODEL = "active_model_id"
         private const val KEY_NEURAL_VOICE = "neural_voice_enabled"

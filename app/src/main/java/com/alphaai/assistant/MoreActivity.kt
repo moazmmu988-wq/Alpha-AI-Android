@@ -41,13 +41,25 @@ class MoreActivity : AppCompatActivity() {
         setupVoice()
         setupBackground()
         setupStorage()
+        setupLanguage()
+        setupPhoneControl()
+        setupExtraPrompt()
         refreshHdVoiceStatus()
 
         binding.aboutText.text =
-            "Alpha AI v2.0\nYour intelligent companion - on-device and cloud AI.\n" +
+            "Alpha AI v4.0\nYour intelligent companion - on-device and cloud AI.\n" +
                 "Kitty · Stacy · Alpha · Nexus\n" +
-                "Local inference powered by llama.cpp.\n" +
-                "Models from Hugging Face (Qwen2.5 family)."
+                "On-device engine: llama.cpp · Neural voice: sherpa-onnx (Piper)\n" +
+                "Models from Hugging Face (Qwen2.5 family).\n" +
+                "github.com/moazmmu988-wq/Alpha-AI-Android"
+        binding.aboutText.setOnClickListener {
+            startActivity(
+                Intent(
+                    Intent.ACTION_VIEW,
+                    android.net.Uri.parse("https://github.com/moazmmu988-wq/Alpha-AI-Android")
+                )
+            )
+        }
     }
 
     // ---------- On-device AI ----------
@@ -98,6 +110,114 @@ class MoreActivity : AppCompatActivity() {
             prefs.genTemperature = v
             binding.tempValue.text = tempLabel(v)
         })
+
+        // top-p: 0.05..1.0
+        binding.seekTopP.progress = ((prefs.genTopP - 0.05f) * 100).toInt().coerceIn(0, 95)
+        binding.topPValue.text = "Top-p: %.2f".format(Locale.US, prefs.genTopP)
+        binding.seekTopP.setOnSeekBarChangeListener(simpleSeek { p ->
+            val v = p / 100f + 0.05f
+            prefs.genTopP = v
+            binding.topPValue.text = "Top-p: %.2f".format(Locale.US, v)
+        })
+
+        // top-k: 0..200 (0 = disabled)
+        binding.seekTopK.progress = prefs.genTopK.coerceIn(0, 200)
+        binding.topKValue.text = "Top-k: ${prefs.genTopK}"
+        binding.seekTopK.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.genTopK = p
+            binding.topKValue.text = "Top-k: $p"
+        })
+
+        // seed: 0 = random, else 1..999
+        binding.seekSeed.progress = if (prefs.genSeed < 0) 0 else prefs.genSeed.coerceIn(1, 999)
+        binding.seedValue.text =
+            if (prefs.genSeed < 0) "Seed: random" else "Seed: ${prefs.genSeed}"
+        binding.seekSeed.setOnSeekBarChangeListener(simpleSeek { p ->
+            prefs.genSeed = if (p == 0) -1 else p
+            binding.seedValue.text = if (p == 0) "Seed: random" else "Seed: $p"
+        })
+
+        binding.wifiOnlySwitch.isChecked = prefs.wifiOnlyDownloads
+        binding.wifiOnlySwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.wifiOnlyDownloads = checked
+        }
+        binding.keepScreenSwitch.isChecked = prefs.keepScreenOn
+        binding.keepScreenSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.keepScreenOn = checked
+        }
+    }
+
+    // ---------- App language ----------
+
+    private fun setupLanguage() {
+        refreshLanguageButtons()
+        binding.langSystemButton.setOnClickListener { setAppLanguage("system") }
+        binding.langArButton.setOnClickListener { setAppLanguage("ar") }
+        binding.langEnButton.setOnClickListener { setAppLanguage("en") }
+    }
+
+    private fun setAppLanguage(lang: String) {
+        if (prefs.appLanguage == lang) return
+        prefs.appLanguage = lang
+        if (lang == "ar") prefs.voiceLanguage = "ar-EG"
+        if (lang == "en") prefs.voiceLanguage = "en-US"
+        val tags = if (lang == "system") "" else lang
+        androidx.appcompat.app.AppCompatDelegate.setApplicationLocales(
+            androidx.core.os.LocaleListCompat.forLanguageTags(tags)
+        )
+    }
+
+    private fun refreshLanguageButtons() {
+        val current = prefs.appLanguage
+        binding.langSystemButton.alpha = if (current == "system") 1.0f else 0.6f
+        binding.langArButton.alpha = if (current == "ar") 1.0f else 0.6f
+        binding.langEnButton.alpha = if (current == "en") 1.0f else 0.6f
+    }
+
+    // ---------- Phone control (accessibility) ----------
+
+    private fun setupPhoneControl() {
+        refreshAccessibilityStatus()
+        binding.enableAccessibilityButton.setOnClickListener {
+            startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+        }
+    }
+
+    private fun refreshAccessibilityStatus() {
+        val enabled = AccessibilityController.isEnabled()
+        binding.accessibilityStatus.text = getString(
+            if (enabled) R.string.phone_control_enabled else R.string.phone_control_explain
+        )
+        binding.enableAccessibilityButton.isEnabled = !enabled
+        binding.enableAccessibilityButton.alpha = if (enabled) 0.5f else 1.0f
+    }
+
+    // ---------- Character boost prompt ----------
+
+    private var extraPromptPersona: Persona = Persona.KITTY
+
+    private fun setupExtraPrompt() {
+        binding.extraPersonaStacy.setOnClickListener { selectExtraPersona(Persona.STACY) }
+        binding.extraPersonaAlpha.setOnClickListener { selectExtraPersona(Persona.ALPHA) }
+        binding.extraPersonaNexus.setOnClickListener { selectExtraPersona(Persona.NEXUS) }
+        binding.extraPersonaKitty.setOnClickListener { selectExtraPersona(Persona.KITTY) }
+        selectExtraPersona(Persona.KITTY)
+        binding.saveExtraPromptButton.setOnClickListener {
+            prefs.setExtraPrompt(
+                extraPromptPersona.name,
+                binding.extraPromptInput.text?.toString().orEmpty()
+            )
+            Toast.makeText(this, getString(R.string.saved), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun selectExtraPersona(persona: Persona) {
+        extraPromptPersona = persona
+        binding.extraPromptInput.setText(prefs.extraPrompt(persona.name))
+        binding.extraPersonaStacy.alpha = if (persona == Persona.STACY) 1.0f else 0.6f
+        binding.extraPersonaAlpha.alpha = if (persona == Persona.ALPHA) 1.0f else 0.6f
+        binding.extraPersonaNexus.alpha = if (persona == Persona.NEXUS) 1.0f else 0.6f
+        binding.extraPersonaKitty.alpha = if (persona == Persona.KITTY) 1.0f else 0.6f
     }
 
     private fun simpleSeek(onChange: (Int) -> Unit) =
@@ -177,6 +297,15 @@ class MoreActivity : AppCompatActivity() {
         }
 
         VoiceManager.init(this)
+        binding.seekVoiceSpeed.progress =
+            ((prefs.voiceSpeed - 0.5f) * 100).toInt().coerceIn(0, 150)
+        binding.voiceSpeedValue.text =
+            "Voice speed: %.2fx".format(Locale.US, prefs.voiceSpeed)
+        binding.seekVoiceSpeed.setOnSeekBarChangeListener(simpleSeek { p ->
+            val v = p / 100f + 0.5f
+            prefs.voiceSpeed = v
+            binding.voiceSpeedValue.text = "Voice speed: %.2fx".format(Locale.US, v)
+        })
         binding.voiceTestStacy.setOnClickListener { testVoice(Persona.STACY) }
         binding.voiceTestAlpha.setOnClickListener { testVoice(Persona.ALPHA) }
         binding.voiceTestNexus.setOnClickListener { testVoice(Persona.NEXUS) }
@@ -219,6 +348,15 @@ class MoreActivity : AppCompatActivity() {
 
     private fun setupBackground() {
         binding.bgListeningSwitch.isChecked = prefs.backgroundListening
+        binding.wakeWordSwitch.isChecked = prefs.wakeWordEnabled
+        binding.wakeWordSwitch.setOnCheckedChangeListener { _, checked ->
+            prefs.wakeWordEnabled = checked
+        }
+        refreshBgPersonaButtons()
+        binding.bgPersonaStacy.setOnClickListener { setBgPersona("STACY") }
+        binding.bgPersonaAlpha.setOnClickListener { setBgPersona("ALPHA") }
+        binding.bgPersonaNexus.setOnClickListener { setBgPersona("NEXUS") }
+        binding.bgPersonaKitty.setOnClickListener { setBgPersona("KITTY") }
         binding.bgListeningSwitch.setOnCheckedChangeListener { _, checked ->
             if (checked) {
                 if (androidx.core.content.ContextCompat.checkSelfPermission(
@@ -244,6 +382,19 @@ class MoreActivity : AppCompatActivity() {
             else "Background listening off",
             Toast.LENGTH_SHORT
         ).show()
+    }
+
+    private fun setBgPersona(name: String) {
+        prefs.backgroundPersona = name
+        refreshBgPersonaButtons()
+    }
+
+    private fun refreshBgPersonaButtons() {
+        val current = prefs.backgroundPersona
+        binding.bgPersonaStacy.alpha = if (current == "STACY") 1.0f else 0.6f
+        binding.bgPersonaAlpha.alpha = if (current == "ALPHA") 1.0f else 0.6f
+        binding.bgPersonaNexus.alpha = if (current == "NEXUS") 1.0f else 0.6f
+        binding.bgPersonaKitty.alpha = if (current == "KITTY") 1.0f else 0.6f
     }
 
     private fun refreshHdVoiceStatus() {
@@ -308,6 +459,10 @@ class MoreActivity : AppCompatActivity() {
         super.onResume()
         refreshHdVoiceStatus()
         refreshStorageText()
+        refreshAccessibilityStatus()
+        refreshLanguageButtons()
+        refreshBgPersonaButtons()
+        binding.bgListeningSwitch.isChecked = prefs.backgroundListening
     }
 
 

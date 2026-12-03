@@ -1,0 +1,66 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Alpha AI</string>
+    <string name="app_tagline">مساعدك الذكي</string>
+    <string name="welcome_back">أهلاً برجوعك</string>
+    <string name="welcome_arabic">أهلاً بك في Alpha AI 💙</string>
+    <string name="welcome_sub">مساعدك الذكي جاهز يظبطلك يومك ✨</string>
+    <string name="start_chat">ابدأ المحادثة</string>
+    <string name="download_models">نزّل النماذج</string>
+    <string name="our_characters">✨ شخصيات الذكاء الاصطناعي</string>
+    <string name="choose_companion">اختار صاحبك</string>
+    <string name="chat_now">كلمها دلوقتي</string>
+    <string name="nav_home">الرئيسية</string>
+    <string name="nav_chat">المحادثة</string>
+    <string name="nav_models">النماذج</string>
+    <string name="nav_more">المزيد</string>
+    <string name="type_message">اكتب رسالة أو دوس على المايك…</string>
+    <string name="listening">بسمعك…</string>
+    <string name="online">متصل</string>
+    <string name="skills_expertise">المهارات والخبرات</string>
+    <string name="tech_stack">التقنيات</string>
+    <string name="design_philosophy">فلسفة التصميم</string>
+    <string name="quote">"التصميم مش شكله بس، التصميم إزاي بيشتغل."</string>
+    <string name="quote_author">— Alpha AI</string>
+    <string name="lets_build">يلا نعمل حاجة مميزة</string>
+    <string name="lets_build_sub">عندك فكرة أو مشروع؟ أنا موجود دايماً.</string>
+    <string name="get_in_touch">تواصل معايا</string>
+    <string name="contact_title">التواصل</string>
+    <string name="settings_title">الإعدادات</string>
+    <string name="api_settings">واجهة نموذج AI (API)</string>
+    <string name="api_base_url">رابط الـ API</string>
+    <string name="api_key">مفتاح الـ API</string>
+    <string name="api_model">اسم النموذج</string>
+    <string name="save">احفظ</string>
+    <string name="saved">اتحفظ ✓</string>
+    <string name="assistant_settings">المساعد الافتراضي</string>
+    <string name="assistant_explain">خلّي Alpha AI هو المساعد الافتراضي للموبايل، عشان الضغطة المطولة على زرار الهوم أو إيماءة المساعد تفتحه.</string>
+    <string name="set_default_assistant">خلّيه المساعد الافتراضي</string>
+    <string name="assistant_is_default">Alpha AI هو مساعدك الافتراضي ✓</string>
+    <string name="voice_settings">الصوت</string>
+    <string name="speak_replies">اقرأ الردود بصوت عالي</string>
+    <string name="voice_language">لغة الصوت</string>
+    <string name="models_title">نماذج الذكاء الاصطناعي</string>
+    <string name="about_title">عن التطبيق</string>
+
+    <!-- v4 -->
+    <string name="accessibility_desc">بيخلي Alpha AI ينفذ أوامر الموبايل اللي بتطلبها: يرجع، يروح الرئيسية، يفتح التطبيقات المفتوحة والإشعارات، يقفل الشاشة، ياخد لقطة شاشة، يعمل سكرول ويكتب نصوص نيابة عنك.</string>
+    <string name="app_language_title">لغة التطبيق</string>
+    <string name="lang_system">لغة النظام</string>
+    <string name="phone_control_title">التحكم في الموبايل</string>
+    <string name="phone_control_explain">فعّل خدمة Alpha AI في إمكانية الوصول عشان المساعد يقدر يدوس، يعمل سكرول، يكتب، يرجع، يروح الرئيسية، يقفل الشاشة وأكتر لما تطلب. أندرويد بيشترط تفعيلها مرة واحدة من إعدادات النظام.</string>
+    <string name="phone_control_enabled">التحكم في الموبايل شغال ✓</string>
+    <string name="enable_phone_control">فعّل التحكم في الموبايل</string>
+    <string name="extra_prompt_title">برومبت تطوير الشخصية</string>
+    <string name="extra_prompt_explain">تعليمات إضافية بتتضاف فوق الشخصية المختارة. بتطور أداءها من غير ما تغير هييتها الأساسية.</string>
+    <string name="wifi_only">نزّل النماذج على الواي فاي بس</string>
+    <string name="voice_speed">سرعة الصوت</string>
+    <string name="keep_screen_on">خلّي الشاشة شغالة أثناء المحادثة</string>
+    <string name="wake_word_title">كلمة التنبيه في الخلفية</string>
+    <string name="wake_word_explain">في وضع الخلفية، يرد بس لما تبدأ بـ "ألفا".</string>
+    <string name="background_persona">شخصية الخلفية</string>
+    <string name="new_chat">محادثة جديدة</string>
+    <string name="stop_speaking">إيقاف</string>
+    <string name="regenerate">أعد التوليد</string>
+    <string name="copied">اتنسخ ✓</string>
+</resources>

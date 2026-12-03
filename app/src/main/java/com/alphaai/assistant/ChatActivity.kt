@@ -21,7 +21,6 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import com.alphaai.assistant.databinding.ActivityChatBinding
-import dev.ffmpegkit.llama.LlamaConfig
 import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
@@ -107,7 +106,36 @@ class ChatActivity : AppCompatActivity() {
             }
         }
 
-        binding.micButton.setOnClickListener { onMicClicked() }
+        binding.micButton.setOnClickListener {
+            it.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+            onMicClicked()
+        }
+
+        binding.newChatButton.setOnClickListener {
+            prefs.clearChatHistory(persona.name)
+            adapter.restore(emptyList())
+            addAiMessage(greeting(), speak = false)
+        }
+        binding.stopSpeakButton.setOnClickListener { VoiceManager.stop() }
+        binding.regenerateButton.setOnClickListener { regenerate() }
+
+        if (prefs.keepScreenOn) {
+            binding.root.keepScreenOn = true
+        }
+
+        // Show engine loading state in the status line
+        lifecycleScope.launch {
+            AlphaEngine.loadState.collect { state ->
+                if (state == AlphaEngine.LoadState.LOADING) {
+                    binding.personaStatus.text = "Loading model… ⏳"
+                    binding.personaStatus.setTextColor(
+                        ContextCompat.getColor(this@ChatActivity, R.color.text_secondary)
+                    )
+                } else {
+                    refreshModelStatus()
+                }
+            }
+        }
 
         restoreHistory()
 
@@ -373,43 +401,35 @@ class ChatActivity : AppCompatActivity() {
         }
     }
 
+    private var lastUserText: String? = null
+
     private fun chatLocally(text: String, model: ModelCatalog.LocalModel) {
+        lastUserText = text
         addAiMessage("", typing = true)
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
-        val history = adapter.asTurns().dropLast(1).takeLast(6)
-        val prompt = buildString {
-            history.forEach { turn ->
-                append(if (turn.role == "user") "User: " else "Assistant: ")
-                append(turn.content)
-                append('\n')
-            }
-            append("User: ").append(text).append('\n')
-            append("Assistant:")
-        }
+        val history = adapter.asTurns().dropLast(1)
         lifecycleScope.launch {
             try {
-                val llm = LlmEngine.ensureLoaded(
-                    modelManager.modelFile(model.id).absolutePath,
-                    LlamaConfig(
-                        contextSize = minOf(prefs.genContextSize, model.contextSize),
-                        threads = prefs.genThreads,
-                        temperature = prefs.genTemperature
-                    )
-                )
-                // The model is shared; the character comes from its system prompt.
-                val reply = LlmEngine.complete(
-                    llm, prompt, persona.systemPrompt, prefs.genMaxTokens
+                val reply = AlphaEngine.chat(
+                    this@ChatActivity, modelManager, model, history, text, persona, prefs
                 )
                 adapter.removeLastIfTyping()
-                addAiMessage(
-                    reply.ifBlank { "(empty reply - جرّب تعيد صياغة السؤال)" },
-                    speak = true
-                )
+                val spoken = reply.spokenText.ifBlank { "اتنفذ يا برنس ✅" }
+                val speedNote =
+                    if (reply.tokensPerSecond > 0f)
+                        "\n\n⚡ ${"%.1f".format(reply.tokensPerSecond)} tok/s"
+                    else ""
+                addAiMessage(spoken + speedNote, speak = false)
+                speak(spoken)
+                if (reply.actions.isNotEmpty()) {
+                    AlphaEngine.executeActions(this@ChatActivity, reply.actions)
+                        .forEach { addAiMessage(it) }
+                }
             } catch (e: Exception) {
                 adapter.removeLastIfTyping()
                 addAiMessage(
-                    "حصل خطأ في النموذج المحلي (${e.javaClass.simpleName}). جرب نموذج " +
-                        "أصغر من تاب Models أو استخدم الـ cloud API."
+                    "حصل خطأ في النموذج المحلي: ${e.message ?: e.javaClass.simpleName}\n" +
+                        "جرب نموذج أصغر من تاب Models أو استخدم الـ cloud API."
                 )
             }
             persistHistory()
@@ -421,17 +441,36 @@ class ChatActivity : AppCompatActivity() {
         binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         val history = adapter.asTurns()
         lifecycleScope.launch {
-            val reply = aiClient.chat(history, persona.systemPrompt)
+            val reply = aiClient.chat(history, AlphaEngine.buildSystemPrompt(persona, prefs))
             adapter.removeLastIfTyping()
-            addAiMessage(reply, speak = true)
+            val (spoken, actions) = AlphaEngine.parseActions(reply)
+            addAiMessage(spoken.ifBlank { "اتنفذ ✅" }, speak = false)
+            speak(spoken)
+            if (actions.isNotEmpty()) {
+                AlphaEngine.executeActions(this@ChatActivity, actions)
+                    .forEach { addAiMessage(it) }
+            }
             persistHistory()
             binding.chatRecycler.smoothScrollToPosition(adapter.itemCount - 1)
         }
     }
 
+    private fun regenerate() {
+        val lastUser = adapter.snapshot().lastOrNull { it.isUser }?.text ?: return
+        // Drop the last AI answer and answer again
+        val snapshot = adapter.snapshot()
+        val cut = snapshot.indexOfLast { it.isUser }
+        adapter.restore(snapshot.subList(0, cut + 1))
+        persistHistory()
+        handleUserText(lastUser, isRetry = true)
+    }
+
     private fun speak(text: String) {
         if (!prefs.ttsEnabled) return
-        VoiceManager.speak(this, text, persona, persona.voiceRate, persona.voicePitch)
+        VoiceManager.speak(
+            this, text, persona,
+            persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
+        )
     }
 
     private fun addAiMessage(text: String, typing: Boolean = false, speak: Boolean = false) {

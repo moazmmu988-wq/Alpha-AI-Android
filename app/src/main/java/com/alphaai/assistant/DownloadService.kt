@@ -57,15 +57,51 @@ class DownloadService : Service() {
         return START_STICKY
     }
 
+    private var lastSpeedText: String = ""
+    private var lastDone: Long = 0
+    private var lastTime: Long = 0
+
+    private fun isUnmeteredConnection(): Boolean {
+        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET)
+    }
+
     private fun startTarget(targetId: String) {
+        val prefs = Prefs(this)
+        if (prefs.wifiOnlyDownloads && !isUnmeteredConnection()) {
+            DownloadBus.publish(
+                DownloadBus.State(
+                    targetId, modelManager.targetLabel(targetId), 0,
+                    modelManager.targetTotalBytes(targetId), DownloadBus.Status.ERROR,
+                    "Wi-Fi only mode is on - connect to Wi-Fi and retry"
+                )
+            )
+            notifyFinished("Waiting for Wi-Fi: ${modelManager.targetLabel(targetId)}")
+            stopSelf()
+            return
+        }
         DownloadBus.markRunning(targetId)
         val label = modelManager.targetLabel(targetId)
         val total = modelManager.targetTotalBytes(targetId)
+        lastDone = 0
+        lastTime = System.currentTimeMillis()
+        lastSpeedText = ""
         startForegroundWithProgress(label, 0, total)
 
         scope.launch {
             try {
                 modelManager.download(targetId) { done, totalBytes ->
+                    val now = System.currentTimeMillis()
+                    val dt = (now - lastTime) / 1000.0
+                    if (dt >= 2.0 && done > lastDone) {
+                        val speed = (done - lastDone) / dt / (1024.0 * 1024.0)
+                        lastSpeedText = " %.1f MB/s".format(speed)
+                        lastDone = done
+                        lastTime = now
+                    }
                     DownloadBus.publish(
                         DownloadBus.State(targetId, label, done, totalBytes, DownloadBus.Status.RUNNING)
                     )
@@ -140,7 +176,7 @@ class DownloadService : Service() {
             .setSmallIcon(R.drawable.ic_download)
             .setContentTitle("Downloading $label")
             .setContentText(
-                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)} ($percent%)"
+                "${ModelCatalog.formatSize(done)} / ${ModelCatalog.formatSize(total)} ($percent%)$lastSpeedText"
             )
             .setProgress(1000, (done * 1000 / maxOf(total, 1)).toInt(), total == 0L)
             .setOngoing(ongoing)

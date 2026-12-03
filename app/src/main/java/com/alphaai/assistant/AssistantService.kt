@@ -177,7 +177,23 @@ class AssistantService : Service(), VoiceManager.Listener {
 
     // ---------- answering ----------
 
-    private fun handleHeard(text: String) {
+    private fun handleHeard(rawText: String) {
+        // Optional wake word: only react when the phrase starts with it
+        var text = rawText
+        if (prefs.wakeWordEnabled) {
+            val lower = rawText.lowercase()
+            val prefixes = listOf("alpha", "ألفا", "الفا", "يا ألفا", "يا الفا")
+            val matched = prefixes.firstOrNull { lower.startsWith(it) }
+            if (matched == null) {
+                scheduleRelisten(300)
+                return
+            }
+            text = rawText.substring(matched.length).trim()
+            if (text.isEmpty()) {
+                speakAndResume("أمرني؟")
+                return
+            }
+        }
         val result = commands.process(text)
         if (result.handled && result.needsPermission == null) {
             speakAndResume(result.reply)
@@ -197,20 +213,18 @@ class AssistantService : Service(), VoiceManager.Listener {
         val persona = runCatching { Persona.valueOf(prefs.backgroundPersona) }
             .getOrDefault(Persona.KITTY)
         scope.launch(Dispatchers.Default) {
-            val reply = try {
-                val llm = LlmEngine.ensureLoaded(
-                    modelManager.modelFile(model.id).absolutePath,
-                    dev.ffmpegkit.llama.LlamaConfig(
-                        contextSize = minOf(prefs.genContextSize, model.contextSize),
-                        threads = prefs.genThreads,
-                        temperature = prefs.genTemperature
-                    )
+            val spoken = try {
+                val reply = AlphaEngine.chat(
+                    this@AssistantService, modelManager, model, emptyList(), text, persona, prefs
                 )
-                LlmEngine.complete(llm, "User: $text\nAssistant:", persona.systemPrompt, prefs.genMaxTokens)
+                if (reply.actions.isNotEmpty()) {
+                    AlphaEngine.executeActions(this@AssistantService, reply.actions)
+                }
+                reply.spokenText.ifBlank { "اتنفذ ✅" }
             } catch (e: Exception) {
                 "حصل خطأ في النموذج المحلي. جرب تاني."
             }
-            launch(Dispatchers.Main) { speakAndResume(reply) }
+            launch(Dispatchers.Main) { speakAndResume(spoken) }
         }
     }
 
@@ -218,7 +232,10 @@ class AssistantService : Service(), VoiceManager.Listener {
         val persona = runCatching { Persona.valueOf(prefs.backgroundPersona) }
             .getOrDefault(Persona.KITTY)
         stopListening()
-        VoiceManager.speak(this, reply, persona, persona.voiceRate, persona.voicePitch)
+        VoiceManager.speak(
+            this, reply, persona,
+            persona.voiceRate * prefs.voiceSpeed, persona.voicePitch
+        )
     }
 
     // ---------- VoiceManager.Listener (pause mic while speaking) ----------

@@ -162,6 +162,18 @@ class ChatAdapter : RecyclerView.Adapter<RecyclerView.ViewHolder>() {
 
     override fun onBindViewHolder(holder: RecyclerView.ViewHolder, position: Int) {
         val message = messages[position]
+        // Long-press any bubble to copy it
+        holder.itemView.setOnLongClickListener { view ->
+            val cm = view.context.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+                as android.content.ClipboardManager
+            cm.setPrimaryClip(
+                android.content.ClipData.newPlainText("Alpha AI message", message.text)
+            )
+            android.widget.Toast.makeText(
+                view.context, view.context.getString(R.string.copied), android.widget.Toast.LENGTH_SHORT
+            ).show()
+            true
+        }
         val textView = holder.itemView.findViewById<TextView>(R.id.messageText)
         textView.text = if (message.isTyping) "…" else message.text
     }

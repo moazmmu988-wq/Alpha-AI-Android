@@ -1,7 +1,7 @@
 package com.alphaai.assistant
 
 import android.Manifest
-import android.app.AlarmClock
+import android.provider.AlarmClock
 import android.app.SearchManager
 import android.content.Context
 import android.content.Intent

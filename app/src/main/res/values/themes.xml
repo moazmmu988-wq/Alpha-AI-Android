@@ -10,4 +10,14 @@
         <item name="android:windowLightNavigationBar">true</item>
         <item name="android:windowBackground">@drawable/bg_gradient_main</item>
     </style>
+
+    <style name="RoundedCharacterImage">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">16dp</item>
+    </style>
+
+    <style name="RoundedCharacterImageSmall">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">12dp</item>
+    </style>
 </resources>

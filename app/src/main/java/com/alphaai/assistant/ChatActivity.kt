@@ -70,6 +70,7 @@ class ChatActivity : AppCompatActivity() {
 
         binding.personaName.text = persona.displayName
         binding.personaStatus.text = getString(R.string.online)
+        binding.personaAvatar.setImageResource(persona.avatarRes)
         binding.backButton.setOnClickListener { finish() }
 
         binding.chatRecycler.layoutManager =
@@ -101,6 +102,7 @@ class ChatActivity : AppCompatActivity() {
             when (persona) {
                 Persona.STACY -> "Hi! I'm Stacy, your smart teacher. Ask me anything you want to learn. أهلاً! أنا ستايسي، اسألني أي حاجة عايز تتعلمها 📚"
                 Persona.NEXUS -> "Nexus here. Hit me with your tech problems. أنا نيكسوس، خبيرك التقني - ورّيني المشكلة 👨‍💻"
+                Persona.CATBOT -> "Meow! I'm Catbot, half cat half robot, fully at your service. مياو! أنا كاتبوت، نصي قطة ونصي روبوت، اسألني أي حاجة 🐾"
                 Persona.ALPHA -> "Hey! I'm Alpha, your personal assistant. Try: \"set an alarm for 7 am\", \"open YouTube\" or just chat with me. أهلاً! أنا ألفا، مساعدك الشخصي. جرّب تقولي: اعملي منبه الساعة 7، افتح يوتيوب، أو كلمّني عادي 💙"
             }
         )

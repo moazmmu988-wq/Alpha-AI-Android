@@ -25,17 +25,13 @@
             android:src="@drawable/ic_back"
             android:contentDescription="Back" />
 
-        <FrameLayout
+        <com.google.android.material.imageview.ShapeableImageView
+            android:id="@+id/personaAvatar"
             android:layout_width="40dp"
             android:layout_height="40dp"
-            android:background="@drawable/bg_avatar_blue">
-
-            <ImageView
-                android:layout_width="22dp"
-                android:layout_height="22dp"
-                android:layout_gravity="center"
-                android:src="@drawable/ic_robot" />
-        </FrameLayout>
+            android:scaleType="centerCrop"
+            android:src="@drawable/character_alpha"
+            app:shapeAppearanceOverlay="@style/RoundedCharacterImageSmall" />
 
         <LinearLayout
             android:layout_width="0dp"

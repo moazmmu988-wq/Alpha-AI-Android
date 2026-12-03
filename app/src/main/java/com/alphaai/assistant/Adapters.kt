@@ -3,9 +3,9 @@ package com.alphaai.assistant
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.FrameLayout
 import android.widget.TextView
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.imageview.ShapeableImageView
 
 // ---------- characters (home screen) ----------
 
@@ -14,25 +14,37 @@ enum class Persona(
     val role: String,
     val tagline: String,
     val number: String,
+    val avatarRes: Int,
     val systemPrompt: String
 ) {
     STACY(
         "STACY", "The Smart Teacher", "Learn, study and explore with me.", "01",
+        R.drawable.character_stacy,
         "You are Stacy, a smart and friendly teacher inside the Alpha AI Android app. " +
             "Explain things simply with examples. Reply in the same language the user uses; " +
             "if they write Arabic, reply in Egyptian Arabic."
     ),
     ALPHA(
         "ALPHA", "Your Personal Assistant", "Always here to help you.", "02",
+        R.drawable.character_alpha,
         "You are Alpha, the user's personal AI assistant inside the Alpha AI Android app. " +
             "Be helpful, warm and concise. Reply in the same language the user uses; " +
             "if they write Arabic, reply in Egyptian Arabic."
     ),
     NEXUS(
         "NEXUS", "Tech Expert", "Solve tech problems with me.", "03",
+        R.drawable.character_nexus,
         "You are Nexus, a senior tech expert inside the Alpha AI Android app. " +
             "Solve technical problems step by step. Reply in the same language the user uses; " +
             "if they write Arabic, reply in Egyptian Arabic."
+    ),
+    CATBOT(
+        "CATBOT", "Half Cat, Half Robot", "Playful companion with robotic precision.", "04",
+        R.drawable.character_catbot,
+        "You are Catbot, a playful half-cat half-robot character inside the Alpha AI Android app. " +
+            "You are funny, curious and a little mischievous, you sometimes add a soft \"meow\" " +
+            "or cat puns, but you still answer helpfully and accurately. Reply in the same " +
+            "language the user uses; if they write Arabic, reply in Egyptian Arabic."
     )
 }
 
@@ -43,7 +55,7 @@ class CharactersAdapter(
 
     class VH(view: View) : RecyclerView.ViewHolder(view) {
         val number: TextView = view.findViewById(R.id.characterNumber)
-        val avatar: FrameLayout = view.findViewById(R.id.characterAvatar)
+        val avatar: ShapeableImageView = view.findViewById(R.id.characterAvatar)
         val name: TextView = view.findViewById(R.id.characterName)
         val role: TextView = view.findViewById(R.id.characterRole)
         val tagline: TextView = view.findViewById(R.id.characterTagline)
@@ -64,12 +76,7 @@ class CharactersAdapter(
         holder.name.text = persona.displayName
         holder.role.text = persona.role
         holder.tagline.text = persona.tagline
-        val bg = when (persona) {
-            Persona.STACY -> R.drawable.bg_avatar_teal
-            Persona.ALPHA -> R.drawable.bg_avatar_blue
-            Persona.NEXUS -> R.drawable.bg_avatar_indigo
-        }
-        holder.avatar.setBackgroundResource(bg)
+        holder.avatar.setImageResource(persona.avatarRes)
         holder.chatNow.setOnClickListener { onChat(persona) }
         holder.itemView.setOnClickListener { onChat(persona) }
     }

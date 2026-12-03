@@ -169,7 +169,20 @@ object AlphaEngine {
         // while it decodes is a use-after-free. The watchdog in background
         // mode and the user's ability to leave the chat cover hangs.
         val maxTokens = if (tiny) prefs.genMaxTokens.coerceAtMost(256) else prefs.genMaxTokens
-        val raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
+        var raw = runWithRetry(modelManager, safe, prompt, system, prefs, maxTokens)
+        // Small models sometimes answer an Arabic question in English, or with
+        // a stock refusal. One cheap retry with an explicit instruction fixes
+        // most of those without changing anything for good replies.
+        if (tiny && arabicRatio(userText) > 0.4f) {
+            val bad = arabicRatio(raw) < 0.15f || looksLikeRefusal(raw)
+            if (bad) {
+                val forced = system + "\n\nاكتب ردك بالعربي المصري بس. ممنوع أي كلمة إنجليزي."
+                val retry = runCatching {
+                    runWithRetry(modelManager, safe, prompt, forced, prefs, maxTokens)
+                }.getOrNull()
+                if (!retry.isNullOrBlank() && arabicRatio(retry) > arabicRatio(raw)) raw = retry
+            }
+        }
         val (spoken, actions) = parseActions(raw)
         // Session stats
         prefs.totalRepliesGenerated = prefs.totalRepliesGenerated + 1
@@ -265,6 +278,27 @@ object AlphaEngine {
     private fun kvEstimate(contextSize: Int): Long = contextSize * 160L * 1024L
 
     private const val SAFETY_MARGIN: Long = 350L * 1024 * 1024
+
+    /** Letters that only appear in Arabic script. */
+    private fun arabicRatio(text: String): Float {
+        if (text.isEmpty()) return 0f
+        val letters = text.count { it.isLetter() }
+        if (letters == 0) return 0f
+        val arabic = text.count { it in '\u0600'..'\u06FF' }
+        return arabic.toFloat() / letters
+    }
+
+    /** Stock English non-answers small models fall back to. */
+    private val REFUSAL_HINTS = listOf(
+        "i'm here to help", "i am here to help", "i need to check",
+        "as an ai", "i cannot", "i can't help", "please ask a question",
+        "i don't have the ability"
+    )
+
+    private fun looksLikeRefusal(text: String): Boolean {
+        val t = text.lowercase()
+        return REFUSAL_HINTS.any { t.contains(it) }
+    }
 
     private fun buildPrompt(
         history: List<AiClient.ChatTurn>,
@@ -444,7 +478,9 @@ object AlphaEngine {
         am.getMemoryInfo(info)
         // mmap working set (~40% of the file), not the whole file
         val budget = info.availMem - (model.totalBytes * 0.40).toLong() - SAFETY_MARGIN
-        val options = listOf(4096, 2048, 1024, 512)
+        // Small models do not need a big context: a smaller KV cache is
+        // measurably faster and these models lose the thread past ~1k anyway.
+        val options = if (isTinyModel(model)) listOf(1024, 512) else listOf(4096, 2048, 1024, 512)
         return options.firstOrNull { it <= cap && kvEstimate(it) <= budget } ?: 512.coerceAtMost(cap)
     }
 
